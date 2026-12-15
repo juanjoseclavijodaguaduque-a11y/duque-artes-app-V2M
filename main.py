@@ -1,1519 +1,1790 @@
 import json
 import os
-import uuid
+import re
+import threading
+import unicodedata
 from datetime import datetime
 import flet as ft
 
+try:
+    import winsound
+except Exception:
+    winsound = None
 
-# ==========================================
-# ALMACENAMIENTO OFFLINE SEGURO (ANDROID/PC)
-# ==========================================
-def get_data_path() -> str:
-    base_dir = os.getenv("FLET_APP_STORAGE_DATA") or os.path.expanduser("~")
-    os.makedirs(base_dir, exist_ok=True)
-    return os.path.join(base_dir, "duque_artes_datos.json")
+Icons = getattr(ft, "Icons", getattr(ft, "icons", None))
 
+CARPETA_DATOS = os.getenv("FLET_APP_STORAGE_DATA", ".")
+os.makedirs(CARPETA_DATOS, exist_ok=True)
+ARCHIVO_DATOS = os.path.join(CARPETA_DATOS, "duque_artes_final.json")
+RUTA_LOGO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logo.png")
 
-DATA_FILE = get_data_path()
-
-THEMES = {
-    "Salvia Artesanal": {
-        "bg": "#FAF6F2",
-        "card": "#FFFFFF",
-        "soft": "#F1ECE6",
-        "primary": "#6B8E78",
-        "primary_light": "#E5EFE8",
-        "accent": "#D98A6C",
-        "text": "#2D3430",
-        "muted": "#6E7772",
-        "border": "#E4DDD4",
+TEMAS_MODO = {
+    "Catalogo": {
+        "fondo": "#EAF2FA",
+        "tarjeta": "#FFFFFF",
+        "borde": "#C7DCF0",
+        "acento": "#2E6699",
+        "acento_oscuro": "#1D456B",
+        "chip_bg": "#D7E8F7",
     },
-    "Arena Cálida": {
-        "bg": "#FDF8F3",
-        "card": "#FFFFFF",
-        "soft": "#F6EDE4",
-        "primary": "#B57B56",
-        "primary_light": "#F5E7DD",
-        "accent": "#6E8B74",
-        "text": "#362D27",
-        "muted": "#7C6F66",
-        "border": "#EADFD5",
+    "Personalizado": {
+        "fondo": "#E8F4EE",
+        "tarjeta": "#FFFFFF",
+        "borde": "#C3E2D2",
+        "acento": "#256E4D",
+        "acento_oscuro": "#174B34",
+        "chip_bg": "#D3ECE0",
     },
-    "Lavanda Suave": {
-        "bg": "#F8F6FB",
-        "card": "#FFFFFF",
-        "soft": "#EFEBF5",
-        "primary": "#7B6D9E",
-        "primary_light": "#EAE5F4",
-        "accent": "#D4847C",
-        "text": "#2E2A38",
-        "muted": "#6F6A7D",
-        "border": "#E3DDF0",
+    "Restauracion": {
+        "fondo": "#F4ECE4",
+        "tarjeta": "#FFFFFF",
+        "borde": "#E0CDBE",
+        "acento": "#7A5238",
+        "acento_oscuro": "#543622",
+        "chip_bg": "#EADBC9",
     },
 }
 
+TEMAS_PESTANA = {
+    1: {  # Catálogo (Rosadito pastel)
+        "fondo": "#F9ECF0",
+        "tarjeta": "#FFFFFF",
+        "borde": "#EBCBD5",
+        "acento": "#9E4A65",
+        "acento_oscuro": "#6E2E43",
+        "chip_bg": "#F3D9E2",
+    },
+    2: {  # Finanzas (Verdecito pastel)
+        "fondo": "#E6F4EC",
+        "tarjeta": "#FFFFFF",
+        "borde": "#C0E3CF",
+        "acento": "#1E6B47",
+        "acento_oscuro": "#134A30",
+        "chip_bg": "#D0ECDC",
+    },
+    3: {  # Insumos (Lavanda suave minimalista)
+        "fondo": "#EFEBF7",
+        "tarjeta": "#FFFFFF",
+        "borde": "#D8CFEB",
+        "acento": "#5C4985",
+        "acento_oscuro": "#3E2F5E",
+        "chip_bg": "#E2DAF0",
+    },
+}
 
-def default_data() -> dict:
+TEXTO_PRINCIPAL = "#1D242B"
+TEXTO_SUAVE = "#5E6A75"
+CORAL_ALERTA = "#B84A39"
+CORAL_BG = "#FCECE9"
+
+DIAS_ES = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"]
+MESES_ES = [
+    "enero", "febrero", "marzo", "abril", "mayo", "junio",
+    "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"
+]
+
+# =========================================================
+# BASE DE CONOCIMIENTO COMPLETA DE DUQUE ARTES (SIN LÍMITES)
+# =========================================================
+BASE_CONOCIMIENTO = [
+    {
+        "categoria": "Visión General",
+        "titulo": "¿Qué es esta aplicación y cómo se conecta todo?",
+        "tags": "que es aplicacion app para que sirve funciona inicio resumen conexion modulos pestanas",
+        "respuesta": (
+            "Es el sistema integral de gestión de Duque Artes diseñado para no perder dinero al cotizar ni olvidar cuentas. "
+            "Todo está conectado entre sí:\n"
+            "1. Lo que guardas en 'Insumos' aparece automáticamente en el menú de materiales de 'Cotizar'.\n"
+            "2. Lo que armas en 'Cotizar' lo puedes guardar en 'Catálogo' para reutilizarlo con un toque.\n"
+            "3. Cada vez que tocas 'Registrar Venta' en Cotizar, la venta sube sola a 'Finanzas' y separa automáticamente tu porcentaje de ahorro."
+        ),
+    },
+    {
+        "categoria": "Cotizador",
+        "titulo": "¿Cómo cotizar una pieza paso a paso?",
+        "tags": "cotizar calcular precio cuanto cobrar pieza paso a paso encargo trabajo",
+        "respuesta": (
+            "1. Elige arriba el tipo de trabajo (Catálogo, Personalizado o Restauración).\n"
+            "2. Escribe el nombre del producto o encargo (ej. 'Virgen del Carmen 40cm').\n"
+            "3. Selecciona cada material del menú desplegable, pon la cantidad usada (en ml, gr, cm o und) y toca el botón '+'.\n"
+            "4. Si usaste algo que no está en la lista, escríbelo en la fila de 'Otro material no listado', pon su costo y toca '+'.\n"
+            "5. Ajusta tus Horas de trabajo, el Valor de tu hora y el Margen (%). El precio final al cliente se calcula solo abajo."
+        ),
+    },
+    {
+        "categoria": "Cotizador",
+        "titulo": "Diferencia entre Catálogo (Azul), Personalizado (Verde) y Restauración (Café)",
+        "tags": "catalogo personalizado restauracion azul verde cafe colores modos diferencia recargo porcentaje",
+        "respuesta": (
+            "Cada modo cambia el color de toda la pantalla para que sepas qué tarifa estás aplicando:\n"
+            "• Catálogo (Azul): Para productos estándar del taller (pañaleras, cajas, cuadros repetibles). Cobra materiales + 10% desgaste + horas normales + margen.\n"
+            "• Personalizado (Verde +20%): Para pedidos únicos con nombres, fechas o diseños creados desde cero. Suma un 20% extra sobre el costo base por exclusividad y diseño.\n"
+            "• Restauración (Café +35% en tu hora): Para reparar Sagradas Familias o piezas delicadas. Multiplica el valor de tu hora por 1.35 porque cobras precisión y técnica artística."
+        ),
+    },
+    {
+        "categoria": "Cotizador",
+        "titulo": "¿Qué es el 'Margen (%)' y en qué se diferencia de 'Tu hora ($)'?",
+        "tags": "margen porcentaje ganancia utilidad tu hora sueldo mano de obra diferencia",
+        "respuesta": (
+            "Son dos pagos distintos y ambos te pertenecen:\n"
+            "• Tu hora ($): Es tu sueldo como artista por el tiempo físico que pasas pintando, lijando o restaurando.\n"
+            "• Margen (%): Es la ganancia neta de la empresa Duque Artes por encima de los costos. Sirve para comprar nuevos insumos, moldes, publicidad o reinvertir sin tocar tu sueldo."
+        ),
+    },
+    {
+        "categoria": "Cotizador",
+        "titulo": "¿Qué significa 'Materiales + desgaste taller' (10% indirecto)?",
+        "tags": "desgaste taller indirectos 10% agua luz pinceles servilletas solvente",
+        "respuesta": (
+            "Al sumar tus materiales, la app agrega automáticamente un 10% adicional de costos indirectos. "
+            "Eso cubre el desgaste de pinceles, agua, energía, estopas, cinta de enmascarar y limpieza que siempre se gastan en el taller aunque no los midas gota por gota."
+        ),
+    },
+    {
+        "categoria": "Cotizador",
+        "titulo": "¿Cómo agregar un material rápido que no está en mi inventario?",
+        "tags": "otro material no listado libre rapido sin guardar inventario",
+        "respuesta": (
+            "En la pestaña Cotizar, justo debajo del menú desplegable, tienes la fila 'Otro material no listado'. "
+            "Escribe ahí el nombre (ej. 'Aplique dorado especial') y en la casilla del lado pon cuánto te costó lo que usaste en esa pieza (ej. 4500), luego toca '+'. "
+            "Se suma directo a esa cotización sin ensuciar tu inventario fijo."
+        ),
+    },
+    {
+        "categoria": "Catálogo",
+        "titulo": "¿Cómo guardar una pieza en el Catálogo y volver a cargarla?",
+        "tags": "guardar catalogo receta plantilla cargar cotizador repetir producto",
+        "respuesta": (
+            "Cuando termines de armar los materiales y horas de un producto en Cotizar, toca el botón blanco 'Guardar en Catálogo'. "
+            "Luego, cuando otro cliente te pida esa misma pieza, ve a la pestaña 'Catálogo' (fondo rosado) y toca 'Cargar en Cotizador': "
+            "todos los materiales, horas, modo y margen vuelven a cargarse listos para ajustar o registrar la venta."
+        ),
+    },
+    {
+        "categoria": "Catálogo",
+        "titulo": "¿Qué pasa si borro un producto del Catálogo?",
+        "tags": "borrar eliminar producto catalogo",
+        "respuesta": (
+            "Tocar el ícono de basura en una tarjeta del Catálogo elimina esa plantilla guardada, pero NO borra tus ventas anteriores ni tus insumos del inventario."
+        ),
+    },
+    {
+        "categoria": "Finanzas y Ahorro",
+        "titulo": "¿Cómo funciona el Ahorro Automático al registrar una venta?",
+        "tags": "ahorro automatico porcentaje venta regla alcancia meta cuanto aparta",
+        "respuesta": (
+            "Cuando tocas 'Registrar Venta' en Cotizar, la app toma tu ganancia real (tu pago por horas + la ganancia neta del margen) y le aplica tu porcentaje de ahorro configurado (por defecto 20%). "
+            "Ese valor se suma solo a tu 'Ahorro acumulado' en Finanzas para que siempre separes plata sin darte cuenta."
+        ),
+    },
+    {
+        "categoria": "Finanzas y Ahorro",
+        "titulo": "¿Cómo cambiar mi Meta Personal o el porcentaje de ahorro por venta?",
+        "tags": "cambiar meta personal porcentaje ahorro regla modificar",
+        "respuesta": (
+            "Ve a la pestaña 'Finanzas' (fondo verde), baja hasta la tarjeta 'Ahorro y meta personal', "
+            "cambia el valor en 'Meta personal ($)' o en '% ahorro por venta' (por ejemplo 15, 20 o 30) y toca 'Cambiar Meta Personal'. "
+            "La barra de progreso y las próximas cotizaciones se actualizarán al instante."
+        ),
+    },
+    {
+        "categoria": "Finanzas y Ahorro",
+        "titulo": "¿Cómo anotar un gasto del taller o un gasto personal?",
+        "tags": "anotar gasto registrar compra facturas salidas en que se va la plata",
+        "respuesta": (
+            "Entra a 'Finanzas', ve a la tarjeta 'Anotar un gasto', escribe qué compraste (ej. '3 frascos de acrílico y 2 lijas'), "
+            "escribe el monto, elige la categoría (Materiales y Pinturas, Empaques y Envíos, Herramientas y Taller o Gastos Personales) y toca 'Registrar Gasto'. "
+            "Las barras de '¿En qué se va la plata?' calcularán automáticamente qué porcentaje gastas en cada rubro."
+        ),
+    },
+    {
+        "categoria": "Finanzas y Ahorro",
+        "titulo": "¿Qué significa 'Libre' en el resumen de Finanzas?",
+        "tags": "libre balance neto vendido gastado diferencia finanzas",
+        "respuesta": (
+            "En el cuadro superior de Finanzas ves tres cifras:\n"
+            "• Vendido: Todo el dinero que ha entrado por ventas registradas.\n"
+            "• Gastado: Todo lo que has anotado en compras y gastos.\n"
+            "• Libre: Es la resta exacta (Vendido menos Gastado), es decir, el dinero real que te queda disponible."
+        ),
+    },
+    {
+        "categoria": "Insumos",
+        "titulo": "¿Cómo agregar un material nuevo al Banco de Insumos?",
+        "tags": "insumos agregar material nuevo frasco precio cantidad ml gr und costo unitario",
+        "respuesta": (
+            "Ve a la pestaña 'Insumos' (fondo lavanda). Escribe el nombre del material completo tal como lo compras (ej. 'Resina cristal 250g'), "
+            "pon cuánto te costó el envase completo, escribe la cantidad que trae (ej. 250) y elige la unidad (ml, gr, cm o und). "
+            "Al tocar 'Guardar Nuevo Material', la app divide el precio entre la cantidad para saber cuánto vale 1 solo gramo o mililitro."
+        ),
+    },
+    {
+        "categoria": "Insumos",
+        "titulo": "¿Por qué la app pide la cantidad total del frasco en Insumos?",
+        "tags": "por que cantidad total frasco costo unitario dividir",
+        "respuesta": (
+            "Porque si compras un galón de laca en $36.000 (1.000 ml) y en una pañalera usas 40 ml, no debes cobrarle el galón entero al cliente ni adivinar al ojo. "
+            "La app calcula que cada ml vale $36, así que 40 ml cuestan exactamente $1.440."
+        ),
+    },
+    {
+        "categoria": "Autoguardado y Datos",
+        "titulo": "¿Se borran mis datos si cierro la aplicación o apago el celular?",
+        "tags": "autoguardado borra cerrar ventana apagar celular seguridad datos json",
+        "respuesta": (
+            "No se borra absolutamente nada. La app tiene doble autoguardado:\n"
+            "1. Todas tus ventas, gastos, ahorros, insumos y catálogo se escriben al instante en la memoria interna del dispositivo.\n"
+            "2. Incluso si estás cotizando una pieza a medias y cierras la app, el borrador se guarda letra por letra y aparece intacto cuando vuelvas a abrirla."
+        ),
+    },
+    {
+        "categoria": "Autoguardado y Datos",
+        "titulo": "¿Necesito internet o pagar alguna suscripción para usar esta app?",
+        "tags": "internet wifi datos gratis suscripcion vencimiento offline",
+        "respuesta": (
+            "No necesitas internet, ni cuentas, ni claves, ni suscripciones. Funciona 100% sin conexión en computador y en celular/tablet Android para siempre."
+        ),
+    },
+]
+
+
+def normalizar_texto(texto):
+    texto = texto.lower().strip()
+    texto = "".join(
+        c for c in unicodedata.normalize("NFD", texto)
+        if unicodedata.category(c) != "Mn"
+    )
+    texto = re.sub(r"[^a-z0-9\s%]", " ", texto)
+    return " ".join(texto.split())
+
+
+STOPWORDS_ES = {
+    "el", "la", "los", "las", "un", "una", "unos", "unas", "de", "del", "al",
+    "a", "en", "con", "por", "para", "que", "es", "son", "se", "su", "sus",
+    "mi", "mis", "tu", "tus", "como", "cual", "cuales", "donde", "cuando",
+    "y", "o", "pero", "si", "no", "lo", "le", "les", "me", "te", "nos",
+    "hago", "hacer", "sirve", "tiene", "ver", "esto", "eso", "esta", "este",
+    "tipo", "mas", "muy", "ya", "hay"
+}
+
+
+def buscar_en_guia(consulta, categoria_filtro="Todas"):
+    q_norm = normalizar_texto(consulta)
+    palabras = [p for p in q_norm.split() if p not in STOPWORDS_ES and len(p) > 1]
+
+    resultados = []
+    for item in BASE_CONOCIMIENTO:
+        if categoria_filtro != "Todas" and item["categoria"] != categoria_filtro:
+            continue
+
+        if not palabras:
+            resultados.append((1, item))
+            continue
+
+        titulo_n = normalizar_texto(item["titulo"])
+        tags_n = normalizar_texto(item["tags"])
+        resp_n = normalizar_texto(item["respuesta"])
+        cat_n = normalizar_texto(item["categoria"])
+
+        puntaje = 0
+        if q_norm in titulo_n:
+            puntaje += 15
+        if q_norm in resp_n:
+            puntaje += 8
+
+        for pal in palabras:
+            raiz = pal[:5] if len(pal) >= 5 else pal
+            if pal in titulo_n or raiz in titulo_n:
+                puntaje += 6
+            if pal in tags_n or raiz in tags_n:
+                puntaje += 5
+            if pal in cat_n:
+                puntaje += 3
+            if pal in resp_n or raiz in resp_n:
+                puntaje += 2
+
+        if puntaje > 0:
+            resultados.append((puntaje, item))
+
+    resultados.sort(key=lambda x: x[0], reverse=True)
+    return [r[1] for r in resultados]
+
+
+def fecha_legible(dt=None):
+    ahora = dt or datetime.now()
+    dia_sem = DIAS_ES[ahora.weekday()]
+    mes = MESES_ES[ahora.month - 1]
+    hora = ahora.strftime("%I:%M %p").lstrip("0")
+    return f"{dia_sem} {ahora.day} de {mes} de {ahora.year} • {hora}"
+
+
+def sonar_celebracion(tipo="venta"):
+    if winsound is None:
+        return
+
+    def _melodia():
+        try:
+            if tipo == "venta":
+                notas = [(587, 85), (784, 85), (988, 105), (1175, 210)]
+            elif tipo == "ahorro":
+                notas = [(659, 85), (880, 175)]
+            else:
+                notas = [(523, 75), (659, 110)]
+            for freq, dur in notas:
+                winsound.Beep(freq, dur)
+        except Exception:
+            pass
+
+    threading.Thread(target=_melodia, daemon=True).start()
+
+
+def pad_sym(horizontal=0, vertical=0):
+    if hasattr(ft, "Padding") and hasattr(ft.Padding, "symmetric"):
+        return ft.Padding.symmetric(horizontal=horizontal, vertical=vertical)
+    return ft.padding.symmetric(horizontal=horizontal, vertical=vertical)
+
+
+def borde_all(width=1, color=None):
+    if hasattr(ft, "Border") and hasattr(ft.Border, "all"):
+        return ft.Border.all(width, color)
+    return ft.border.all(width, color)
+
+
+def pesos(valor):
+    return f"${valor:,.0f}".replace(",", ".")
+
+
+INSUMOS_INICIALES = [
+    {"nombre": "Pintura acrílica al frío (frasco)", "precio": 6500, "cantidad": 60, "unidad": "ml"},
+    {"nombre": "Pintura óleo (tubo)", "precio": 18000, "cantidad": 37, "unidad": "ml"},
+    {"nombre": "Pintura metalizada / dorado", "precio": 12000, "cantidad": 60, "unidad": "ml"},
+    {"nombre": "Laca brillante en spray / galón", "precio": 36000, "cantidad": 1000, "unidad": "ml"},
+    {"nombre": "Barniz mate protector", "precio": 28000, "cantidad": 500, "unidad": "ml"},
+    {"nombre": "Sellador lijable para madera", "precio": 26000, "cantidad": 1000, "unidad": "ml"},
+    {"nombre": "Resina epóxica (gemelos A+B)", "precio": 48000, "cantidad": 500, "unidad": "gr"},
+    {"nombre": "Masilla epóxica para restaurar", "precio": 16000, "cantidad": 100, "unidad": "gr"},
+    {"nombre": "Estuco plástico / resanador", "precio": 11000, "cantidad": 500, "unidad": "gr"},
+    {"nombre": "Porcelanicrón / masa flexible", "precio": 14000, "cantidad": 500, "unidad": "gr"},
+    {"nombre": "Base madera MDF (pañalera/caja)", "precio": 15000, "cantidad": 1, "unidad": "und"},
+    {"nombre": "Nombre / letra cortada en MDF", "precio": 9000, "cantidad": 1, "unidad": "und"},
+    {"nombre": "Figura base en yeso o resina", "precio": 18000, "cantidad": 1, "unidad": "und"},
+    {"nombre": "Pegante para madera (Colbón)", "precio": 9500, "cantidad": 250, "unidad": "gr"},
+    {"nombre": "Pegante industrial E6000 / silicona", "precio": 15000, "cantidad": 110, "unidad": "ml"},
+    {"nombre": "Lija de agua (pliego)", "precio": 2500, "cantidad": 1, "unidad": "und"},
+    {"nombre": "Lija esponja / bloque", "precio": 4500, "cantidad": 1, "unidad": "und"},
+    {"nombre": "Laminilla pan de oro (hoja)", "precio": 1800, "cantidad": 1, "unidad": "und"},
+    {"nombre": "Pincel / desgaste herramientas", "precio": 12000, "cantidad": 10, "unidad": "und"},
+    {"nombre": "Thinner / disolvente limpieza", "precio": 9000, "cantidad": 1000, "unidad": "ml"},
+    {"nombre": "Caja de cartón para entrega", "precio": 3000, "cantidad": 1, "unidad": "und"},
+    {"nombre": "Papel seda / burbuja protección", "precio": 1500, "cantidad": 1, "unidad": "und"},
+    {"nombre": "Cinta decorativa / moño", "precio": 8000, "cantidad": 500, "unidad": "cm"},
+    {"nombre": "Tarjeta / sticker marca Duque Artes", "precio": 800, "cantidad": 1, "unidad": "und"},
+]
+
+
+def cargar_datos():
+    if os.path.exists(ARCHIVO_DATOS):
+        with open(ARCHIVO_DATOS, "r", encoding="utf-8") as f:
+            data = json.load(f)
+            if "borrador_cotizador" not in data:
+                data["borrador_cotizador"] = {
+                    "pieza": "",
+                    "modo": "Catalogo",
+                    "horas": "3",
+                    "valor_hora": "12000",
+                    "margen": "40",
+                    "items_pieza": [],
+                }
+            return data
+
+    insumos = [
+        {
+            "nombre": item["nombre"],
+            "precio": float(item["precio"]),
+            "cantidad": float(item["cantidad"]),
+            "unidad": item["unidad"],
+            "costo_unitario": float(item["precio"]) / float(item["cantidad"]),
+        }
+        for item in INSUMOS_INICIALES
+    ]
+
     return {
-        "theme": "Salvia Artesanal",
-        "tarifa_hora": 12000,
-        "insumos": [
-            {
-                "id": "ins-1",
-                "nombre": "Pintura Acrílica 60ml",
-                "categoria": "Pintura",
-                "costo_paquete": 8500,
-                "unidades": 10,
-                "stock": 8,
-            },
-            {
-                "id": "ins-2",
-                "nombre": "Laca / Barniz Protector",
-                "categoria": "Acabado",
-                "costo_paquete": 18000,
-                "unidades": 15,
-                "stock": 12,
-            },
-            {
-                "id": "ins-3",
-                "nombre": "Base Madera MDF / Pino",
-                "categoria": "Madera",
-                "costo_paquete": 15000,
-                "unidades": 1,
-                "stock": 4,
-            },
-            {
-                "id": "ins-4",
-                "nombre": "Lija al Agua + Masilla",
-                "categoria": "Restauración",
-                "costo_paquete": 9000,
-                "unidades": 5,
-                "stock": 5,
-            },
-        ],
+        "insumos": insumos,
         "catalogo": [
             {
-                "id": "cat-1",
-                "nombre": "Pañalera en Madera Pintada a Mano",
-                "categoria": "Madera",
-                "costo": 32000,
-                "precio": 68000,
-                "notas": "Diseño personalizado con acabado en barniz mate.",
+                "nombre": "Pañalera madera decorada",
+                "modo": "Catalogo",
+                "horas": 3.5,
+                "margen": 40.0,
+                "materiales": [
+                    {"nombre": "Base madera MDF (pañalera/caja)", "cantidad": 1, "unidad": "und", "subtotal": 15000.0},
+                    {"nombre": "Pintura acrílica al frío (frasco)", "cantidad": 45, "unidad": "ml", "subtotal": 4875.0},
+                    {"nombre": "Laca brillante en spray / galón", "cantidad": 40, "unidad": "ml", "subtotal": 1440.0},
+                    {"nombre": "Caja de cartón para entrega", "cantidad": 1, "unidad": "und", "subtotal": 3000.0},
+                ],
             },
             {
-                "id": "cat-2",
-                "nombre": "Restauración de Figura / Escultura",
-                "categoria": "Restauración",
-                "costo": 25000,
-                "precio": 60000,
-                "notas": "Resane, igualación de color y sellado protector.",
+                "nombre": "Restauración Sagrada Familia",
+                "modo": "Restauracion",
+                "horas": 6.0,
+                "margen": 45.0,
+                "materiales": [
+                    {"nombre": "Masilla epóxica para restaurar", "cantidad": 35, "unidad": "gr", "subtotal": 5600.0},
+                    {"nombre": "Pintura acrílica al frío (frasco)", "cantidad": 30, "unidad": "ml", "subtotal": 3250.0},
+                    {"nombre": "Pintura metalizada / dorado", "cantidad": 15, "unidad": "ml", "subtotal": 3000.0},
+                    {"nombre": "Laca brillante en spray / galón", "cantidad": 35, "unidad": "ml", "subtotal": 1260.0},
+                ],
             },
             {
-                "id": "cat-3",
-                "nombre": "Cuadro Decorativo Personalizado",
-                "categoria": "Pintura",
-                "costo": 28000,
-                "precio": 65000,
-                "notas": "Acrílico sobre bastidor de madera 30x40 cm.",
-            },
-        ],
-        "pedidos": [
-            {
-                "id": "ped-1",
-                "cliente": "Camila Ríos",
-                "pieza": "Pañalera en Madera Pintada a Mano",
-                "fecha_entrega": "2026-12-20",
-                "total": 68000,
-                "anticipo": 35000,
-                "estado": "En proceso",
-            }
-        ],
-        "finanzas": [
-            {
-                "id": "fin-1",
-                "tipo": "Ingreso",
-                "concepto": "Anticipo pedido Camila Ríos",
-                "monto": 35000,
-                "fecha": "2026-12-14",
-            },
-            {
-                "id": "fin-2",
-                "tipo": "Gasto",
-                "concepto": "Compra acrílicos y pinceles",
-                "monto": 22000,
-                "fecha": "2026-12-13",
+                "nombre": "Nombre infantil personalizado",
+                "modo": "Personalizado",
+                "horas": 2.5,
+                "margen": 40.0,
+                "materiales": [
+                    {"nombre": "Nombre / letra cortada en MDF", "cantidad": 1, "unidad": "und", "subtotal": 9000.0},
+                    {"nombre": "Pintura acrílica al frío (frasco)", "cantidad": 25, "unidad": "ml", "subtotal": 2708.0},
+                    {"nombre": "Porcelanicrón / masa flexible", "cantidad": 40, "unidad": "gr", "subtotal": 1120.0},
+                ],
             },
         ],
+        "gastos": [],
+        "ventas": [],
+        "ahorro": {
+            "meta_nombre": "Ahorro libre Duque Artes",
+            "meta_monto": 1000000.0,
+            "ahorrado": 0.0,
+            "porcentaje_regla": 20.0,
+        },
+        "borrador_cotizador": {
+            "pieza": "",
+            "modo": "Catalogo",
+            "horas": "3",
+            "valor_hora": "12000",
+            "margen": "40",
+            "items_pieza": [],
+        },
     }
 
 
-def load_data() -> dict:
-    if os.path.exists(DATA_FILE):
-        try:
-            with open(DATA_FILE, "r", encoding="utf-8") as f:
-                loaded = json.load(f)
-            base = default_data()
-            for k, v in base.items():
-                if k not in loaded:
-                    loaded[k] = v
-            return loaded
-        except Exception:
-            pass
-    return default_data()
+def guardar_datos(datos):
+    with open(ARCHIVO_DATOS, "w", encoding="utf-8") as f:
+        json.dump(datos, f, indent=4, ensure_ascii=False)
 
 
-def fmt_cop(valor: float) -> str:
-    try:
-        return f"$ {int(round(float(valor))):,}".replace(",", ".")
-    except Exception:
-        return "$ 0"
+def tarjeta(contenido, bg="#FFFFFF", padding=15, borde_color="#DCE4EC"):
+    return ft.Container(
+        content=contenido,
+        bgcolor=bg,
+        padding=padding,
+        border_radius=18,
+        border=borde_all(1, borde_color),
+    )
+
+
+def boton_suave(texto, icono, bg, fg, on_click, expand=False):
+    items = []
+    if icono:
+        items.append(ft.Icon(icono, color=fg, size=18))
+    items.append(ft.Text(texto, color=fg, weight=ft.FontWeight.W_600, size=13))
+    return ft.Container(
+        content=ft.Row(items, alignment=ft.MainAxisAlignment.CENTER, spacing=6),
+        bgcolor=bg,
+        padding=pad_sym(horizontal=12, vertical=12),
+        border_radius=14,
+        ink=True,
+        expand=expand,
+        on_click=on_click,
+    )
+
+
+def campo(label, value="", keyboard=None, width=None, expand=False, on_change=None, prefix_icon=None):
+    return ft.TextField(
+        label=label,
+        value=value,
+        keyboard_type=keyboard,
+        width=width,
+        expand=expand,
+        on_change=on_change,
+        prefix_icon=prefix_icon,
+        text_size=14,
+        color=TEXTO_PRINCIPAL,
+        bgcolor="#FFFFFF",
+        border_color="#D2DCE6",
+        focused_border_color="#2E6699",
+        border_radius=14,
+        content_padding=pad_sym(horizontal=14, vertical=11),
+    )
+
+
+def widget_logo_duque_artes():
+    if os.path.exists(RUTA_LOGO):
+        return ft.Container(
+            width=48,
+            height=48,
+            border_radius=24,
+            clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+            border=borde_all(1.5, "#B8866B"),
+            content=ft.Image(src=RUTA_LOGO, width=48, height=48, fit=ft.ImageFit.COVER),
+        )
+
+    return ft.Container(
+        width=48,
+        height=48,
+        border_radius=24,
+        bgcolor="#F7EFEA",
+        border=borde_all(1.5, "#B8866B"),
+        alignment=ft.Alignment(0, 0) if hasattr(ft, "Alignment") else ft.alignment.center,
+        content=ft.Stack(
+            controls=[
+                ft.Container(
+                    top=14,
+                    left=4,
+                    right=4,
+                    height=11,
+                    border_radius=6,
+                    bgcolor="#E6B8CA",
+                ),
+                ft.Column(
+                    alignment=ft.MainAxisAlignment.CENTER,
+                    horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                    spacing=0,
+                    controls=[
+                        ft.Text("Duque", size=10, weight=ft.FontWeight.BOLD, color="#3B2E2A"),
+                        ft.Row(
+                            alignment=ft.MainAxisAlignment.CENTER,
+                            spacing=2,
+                            controls=[
+                                ft.Icon(Icons.PALETTE_OUTLINED, size=10, color="#9E4A65"),
+                                ft.Text("Artes", size=9, weight=ft.FontWeight.W_600, color="#3B2E2A"),
+                            ],
+                        ),
+                    ],
+                ),
+            ]
+        ),
+    )
 
 
 def main(page: ft.Page):
-    page.title = "Duque Artes · Gestión y Cotizador"
+    page.title = "DUQUE ARTES"
+    page.theme_mode = ft.ThemeMode.LIGHT
     page.padding = 0
-    page.spacing = 0
+    try:
+        page.window.width = 430
+        page.window.height = 840
+    except Exception:
+        page.window_width = 430
+        page.window_height = 840
 
-    state = load_data()
-    active_tab = ["cotizar"]
-    search_query = [""]
-    quote_items = []
+    datos = cargar_datos()
+    borrador = datos["borrador_cotizador"]
 
-    def palette() -> dict:
-        return THEMES.get(state.get("theme", "Salvia Artesanal"), THEMES["Salvia Artesanal"])
+    estado = {
+        "pestana": 0,
+        "modo": borrador.get("modo", "Catalogo"),
+        "items_pieza": list(borrador.get("items_pieza", [])),
+        "calculo_actual": None,
+        "guia_abierta": False,
+        "categoria_guia": "Todas",
+    }
 
-    save_badge = ft.Text("Guardado ✓", size=11, weight=ft.FontWeight.W_600, color="#6B8E78")
+    def tema_actual():
+        if estado["pestana"] == 0:
+            return TEMAS_MODO[estado["modo"]]
+        return TEMAS_PESTANA[estado["pestana"]]
 
-    def autosave():
-        try:
-            with open(DATA_FILE, "w", encoding="utf-8") as f:
-                json.dump(state, f, ensure_ascii=False, indent=2)
-            save_badge.value = f"Guardado {datetime.now().strftime('%H:%M')} ✓"
-        except Exception:
-            save_badge.value = "Modo local activo"
-        try:
-            save_badge.update()
-        except Exception:
-            pass
+    def aplicar_tema_global():
+        t = tema_actual()
+        page.bgcolor = t["fondo"]
+        nav_bar.indicator_color = t["chip_bg"]
+        btn_tuerca_top.bgcolor = t["chip_bg"]
+        btn_tuerca_top.border = borde_all(1, t["acento"])
+        txt_titulo_app.color = t["acento_oscuro"]
+        icono_guardado.color = t["acento"]
+        icono_tuerca_top.color = t["acento_oscuro"]
+        lbl_tuerca_top.color = t["acento_oscuro"]
 
-    def show_toast(msg: str):
-        sb = ft.SnackBar(content=ft.Text(msg, color="#FFFFFF"), bgcolor=palette()["primary"])
-        if hasattr(page, "open"):
-            page.open(sb)
+    def autoguardar_borrador():
+        datos["borrador_cotizador"] = {
+            "pieza": txt_pieza.value,
+            "modo": estado["modo"],
+            "horas": txt_horas.value,
+            "valor_hora": txt_valor_hora.value,
+            "margen": txt_margen.value,
+            "items_pieza": list(estado["items_pieza"]),
+        }
+        guardar_datos(datos)
+
+    # =========================================================
+    # CENTRO DE AYUDA, BÚSQUEDA Y DOCUMENTACIÓN (TUERCA ⚙️)
+    # =========================================================
+    lista_resultados_guia = ft.Column(spacing=8)
+    fila_filtros_guia = ft.Row(scroll=ft.ScrollMode.AUTO, spacing=6)
+    lbl_contador_guia = ft.Text("", size=11, color=TEXTO_SUAVE, weight=ft.FontWeight.W_600)
+
+    def renderizar_guia(e=None):
+        consulta = txt_buscar_guia.value or ""
+        cat = estado["categoria_guia"]
+        encontrados = buscar_en_guia(consulta, cat)
+
+        lista_resultados_guia.controls.clear()
+        if not encontrados:
+            # Si ninguna palabra coincidió en la categoría filtrada, busca en todas sin restringir
+            encontrados = buscar_en_guia(consulta, "Todas")
+
+        if not encontrados:
+            lbl_contador_guia.value = "Mostrando temas principales (no hubo coincidencia exacta):"
+            encontrados = BASE_CONOCIMIENTO[:5]
         else:
-            page.snack_bar = sb
-            sb.open = True
-            page.update()
+            lbl_contador_guia.value = f"{len(encontrados)} {'guía encontrada' if len(encontrados) == 1 else 'guías encontradas'}:"
 
-    def open_dialog(dlg: ft.AlertDialog):
-        if hasattr(page, "open"):
-            page.open(dlg)
-        else:
-            page.dialog = dlg
-            dlg.open = True
-            page.update()
-
-    def close_dialog(dlg: ft.AlertDialog):
-        if hasattr(page, "close"):
-            page.close(dlg)
-        else:
-            dlg.open = False
-            page.update()
-
-    # ==========================================
-    # PANEL DE GUÍA INTERACTIVA Y AJUSTES (TUERCA)
-    # ==========================================
-    def open_settings_guide(e=None):
-        p = palette()
-
-        def change_theme(ev):
-            state["theme"] = ev.control.value
-            autosave()
-            close_dialog(dlg)
-            render_app()
-
-        theme_dd = ft.Dropdown(
-            label="Paleta visual pastel",
-            value=state.get("theme", "Salvia Artesanal"),
-            options=[ft.dropdown.Option(k) for k in THEMES.keys()],
-            on_change=change_theme,
-            border_radius=10,
-        )
-
-        guide_sections = ft.Column(
-            spacing=10,
-            scroll=ft.ScrollMode.AUTO,
-            height=340,
-            controls=[
-                theme_dd,
-                ft.Divider(height=8, color=p["border"]),
-                ft.Text("Guía Rápida de Duque Artes", size=15, weight=ft.FontWeight.BOLD, color=p["text"]),
+        for art in encontrados:
+            lista_resultados_guia.controls.append(
                 ft.Container(
-                    padding=10,
-                    bgcolor=p["soft"],
-                    border_radius=10,
+                    bgcolor="#F9F6F4",
+                    border=borde_all(1, "#E3D6CC"),
+                    border_radius=14,
+                    padding=12,
                     content=ft.Column(
                         spacing=4,
                         controls=[
-                            ft.Text("1. Cotizar sin perder dinero", weight=ft.FontWeight.BOLD, size=13, color=p["primary"]),
-                            ft.Text(
-                                "Selecciona materiales de tu banco de Insumos, suma tus horas de trabajo artístico y define el margen de ganancia. Puedes guardar la cotización en el Catálogo o convertirla directo en Pedido.",
-                                size=12,
-                                color=p["text"],
+                            ft.Container(
+                                bgcolor="#EADBC9",
+                                padding=pad_sym(horizontal=8, vertical=3),
+                                border_radius=8,
+                                content=ft.Text(art["categoria"], size=10, weight=ft.FontWeight.BOLD, color="#543622"),
                             ),
+                            ft.Text(art["titulo"], size=13, weight=ft.FontWeight.BOLD, color=TEXTO_PRINCIPAL),
+                            ft.Text(art["respuesta"], size=12, color=TEXTO_PRINCIPAL, selectable=True),
                         ],
                     ),
-                ),
-                ft.Container(
-                    padding=10,
-                    bgcolor=p["soft"],
-                    border_radius=10,
-                    content=ft.Column(
-                        spacing=4,
-                        controls=[
-                            ft.Text("2. Pedidos con Anticipos", weight=ft.FontWeight.BOLD, size=13, color=p["primary"]),
-                            ft.Text(
-                                "Registra el valor total y el anticipo recibido (ej. 50%). La app calcula el saldo pendiente y te permite registrar abonos adicionales con un toque.",
-                                size=12,
-                                color=p["text"],
-                            ),
-                        ],
-                    ),
-                ),
-                ft.Container(
-                    padding=10,
-                    bgcolor=p["soft"],
-                    border_radius=10,
-                    content=ft.Column(
-                        spacing=4,
-                        controls=[
-                            ft.Text("3. Buscador y Autoguardado Offline", weight=ft.FontWeight.BOLD, size=13, color=p["primary"]),
-                            ft.Text(
-                                "No necesitas internet. Todo queda guardado automáticamente en el teléfono. Usa la barra superior para filtrar piezas, clientes, insumos o movimientos.",
-                                size=12,
-                                color=p["text"],
-                            ),
-                        ],
-                    ),
-                ),
-            ],
-        )
-
-        dlg = ft.AlertDialog(
-            modal=True,
-            title=ft.Row(
-                controls=[
-                    ft.Icon(name="settings", color=p["primary"]),
-                    ft.Text("Centro de Ayuda y Estilo", size=17, weight=ft.FontWeight.BOLD),
-                ]
-            ),
-            content=guide_sections,
-            actions=[
-                ft.TextButton("Cerrar", on_click=lambda _: close_dialog(dlg)),
-            ],
-        )
-        open_dialog(dlg)
-
-    # ==========================================
-    # CONTENEDOR PRINCIPAL DE VISTAS
-    # ==========================================
-    body_container = ft.Container(expand=True, padding=ft.padding.symmetric(horizontal=14, vertical=10))
-    nav_container = ft.Container()
-
-    def matches_search(*texts) -> bool:
-        q = search_query[0].strip().lower()
-        if not q:
-            return True
-        return any(q in str(t).lower() for t in texts)
-
-    # ------------------------------------------
-    # VISTA 1: COTIZAR
-    # ------------------------------------------
-    def build_cotizar_view() -> ft.Control:
-        p = palette()
-        nombre_field = ft.TextField(label="Nombre de la obra o pieza", border_radius=10, bgcolor=p["card"], text_size=13)
-        categoria_dd = ft.Dropdown(
-            label="Categoría",
-            value="Pintura",
-            options=[
-                ft.dropdown.Option("Pintura"),
-                ft.dropdown.Option("Madera"),
-                ft.dropdown.Option("Restauración"),
-                ft.dropdown.Option("Decoración"),
-            ],
-            border_radius=10,
-            bgcolor=p["card"],
-            text_size=13,
-        )
-        horas_field = ft.TextField(
-            label="Horas de trabajo",
-            value="2",
-            keyboard_type=ft.KeyboardType.NUMBER,
-            border_radius=10,
-            bgcolor=p["card"],
-            text_size=13,
-            expand=True,
-        )
-        tarifa_field = ft.TextField(
-            label="Valor hora ($)",
-            value=str(state.get("tarifa_hora", 12000)),
-            keyboard_type=ft.KeyboardType.NUMBER,
-            border_radius=10,
-            bgcolor=p["card"],
-            text_size=13,
-            expand=True,
-        )
-        extra_field = ft.TextField(
-            label="Empaque / Otros gastos ($)",
-            value="3000",
-            keyboard_type=ft.KeyboardType.NUMBER,
-            border_radius=10,
-            bgcolor=p["card"],
-            text_size=13,
-            expand=True,
-        )
-        margen_field = ft.TextField(
-            label="Margen ganancia (%)",
-            value="40",
-            keyboard_type=ft.KeyboardType.NUMBER,
-            border_radius=10,
-            bgcolor=p["card"],
-            text_size=13,
-            expand=True,
-        )
-
-        insumo_options = [
-            ft.dropdown.Option(
-                key=ins["id"],
-                text=f"{ins['nombre']} ({fmt_cop(ins['costo_paquete'] / max(1, ins['unidades']))}/u)",
+                )
             )
-            for ins in state["insumos"]
-        ]
-        insumo_dd = ft.Dropdown(
-            label="Agregar material del banco",
-            options=insumo_options,
-            border_radius=10,
-            bgcolor=p["card"],
-            text_size=12,
-            expand=True,
-        )
-        cant_insumo_field = ft.TextField(
-            label="Cant.",
-            value="1",
-            width=68,
-            keyboard_type=ft.KeyboardType.NUMBER,
-            border_radius=10,
-            bgcolor=p["card"],
-            text_size=12,
-        )
+        if e is not None:
+            page.update()
 
-        selected_list_col = ft.Column(spacing=6)
-        lbl_costo_prod = ft.Text("$ 0", size=14, weight=ft.FontWeight.BOLD, color=p["text"])
-        lbl_ganancia = ft.Text("$ 0", size=14, weight=ft.FontWeight.BOLD, color=p["primary"])
-        lbl_precio_final = ft.Text("$ 0", size=22, weight=ft.FontWeight.BOLD, color=p["accent"])
+    def seleccionar_cat_guia(nueva_cat):
+        estado["categoria_guia"] = nueva_cat
+        dibujar_chips_guia()
+        renderizar_guia()
+        page.update()
 
-        def recalcular(e=None):
-            try:
-                horas = float(horas_field.value or 0)
-            except ValueError:
-                horas = 0.0
-            try:
-                tarifa = float(tarifa_field.value or 0)
-                state["tarifa_hora"] = int(tarifa)
-            except ValueError:
-                tarifa = 0.0
-            try:
-                extra = float(extra_field.value or 0)
-            except ValueError:
-                extra = 0.0
-            try:
-                margen = float(margen_field.value or 0)
-            except ValueError:
-                margen = 0.0
+    def dibujar_chips_guia():
+        fila_filtros_guia.controls.clear()
+        cats = ["Todas", "Visión General", "Cotizador", "Catálogo", "Finanzas y Ahorro", "Insumos", "Autoguardado y Datos"]
+        for c in cats:
+            activo = estado["categoria_guia"] == c
+            fila_filtros_guia.controls.append(
+                ft.Container(
+                    bgcolor="#7A5238" if activo else "#F7EFEA",
+                    border=borde_all(1, "#7A5238" if activo else "#D8C6B8"),
+                    border_radius=12,
+                    padding=pad_sym(horizontal=10, vertical=6),
+                    ink=True,
+                    on_click=lambda e, cat=c: seleccionar_cat_guia(cat),
+                    content=ft.Text(
+                        c,
+                        size=11,
+                        weight=ft.FontWeight.W_600,
+                        color="#FFFFFF" if activo else "#543622",
+                    ),
+                )
+            )
 
-            costo_insumos = sum(item["subtotal"] for item in quote_items)
-            costo_mano_obra = horas * tarifa
-            costo_total = costo_insumos + costo_mano_obra + extra
-            ganancia = costo_total * (margen / 100.0)
-            precio_final = costo_total + ganancia
+    txt_buscar_guia = campo(
+        "Busca aquí: ej. cómo cobrar restauración, margen, ahorro...",
+        expand=True,
+        on_change=renderizar_guia,
+        prefix_icon=Icons.SEARCH_ROUNDED,
+    )
 
-            lbl_costo_prod.value = fmt_cop(costo_total)
-            lbl_ganancia.value = fmt_cop(ganancia)
-            lbl_precio_final.value = fmt_cop(precio_final)
+    def limpiar_busqueda_guia(e):
+        txt_buscar_guia.value = ""
+        estado["categoria_guia"] = "Todas"
+        dibujar_chips_guia()
+        renderizar_guia()
+        page.update()
 
-            selected_list_col.controls.clear()
-            for idx, item in enumerate(quote_items):
-                def make_remove(i):
-                    return lambda _: (quote_items.pop(i), recalcular())
+    def alternar_panel_guia(e=None):
+        estado["guia_abierta"] = not estado["guia_abierta"]
+        panel_guia_completa.visible = estado["guia_abierta"]
+        if estado["guia_abierta"]:
+            dibujar_chips_guia()
+            renderizar_guia()
+        page.update()
 
-                selected_list_col.controls.append(
-                    ft.Container(
-                        padding=ft.padding.symmetric(horizontal=10, vertical=6),
-                        bgcolor=p["soft"],
-                        border_radius=8,
-                        content=ft.Row(
-                            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+    panel_guia_completa = ft.Container(
+        visible=False,
+        bgcolor="#FFFFFF",
+        border=borde_all(1.5, "#B8866B"),
+        border_radius=18,
+        padding=14,
+        content=ft.Column(
+            spacing=8,
+            controls=[
+                ft.Row(
+                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                    controls=[
+                        ft.Row(
+                            spacing=6,
                             controls=[
-                                ft.Text(f"{item['nombre']} (x{item['cantidad']})", size=12, color=p["text"], expand=True),
-                                ft.Text(fmt_cop(item["subtotal"]), size=12, weight=ft.FontWeight.W_600, color=p["primary"]),
-                                ft.IconButton(
-                                    icon="close",
-                                    icon_size=16,
-                                    icon_color="#C85A53",
-                                    on_click=make_remove(idx),
+                                ft.Icon(Icons.SETTINGS_SUGGEST_ROUNDED, size=19, color="#7A5238"),
+                                ft.Text("Guía Completa y Buscador Duque Artes", size=13, weight=ft.FontWeight.BOLD, color="#543622"),
+                            ],
+                        ),
+                        ft.IconButton(
+                            icon=Icons.CLOSE,
+                            icon_size=18,
+                            icon_color=TEXTO_SUAVE,
+                            tooltip="Cerrar guía",
+                            on_click=alternar_panel_guia,
+                        ),
+                    ],
+                ),
+                ft.Row(
+                    spacing=6,
+                    controls=[
+                        txt_buscar_guia,
+                        ft.Container(
+                            content=ft.Icon(Icons.REFRESH_ROUNDED, color="#543622", size=18),
+                            bgcolor="#F7EFEA",
+                            padding=13,
+                            border_radius=14,
+                            ink=True,
+                            tooltip="Ver todas las guías",
+                            on_click=limpiar_busqueda_guia,
+                        ),
+                    ],
+                ),
+                fila_filtros_guia,
+                lbl_contador_guia,
+                ft.Container(
+                    height=310,
+                    content=ft.Column(
+                        scroll=ft.ScrollMode.AUTO,
+                        controls=[lista_resultados_guia],
+                    ),
+                ),
+            ],
+        ),
+    )
+
+    txt_titulo_app = ft.Text("DUQUE ARTES", size=20, weight=ft.FontWeight.BOLD, color="#1D456B")
+    icono_guardado = ft.Icon(Icons.CLOUD_DONE_OUTLINED, size=15, color="#2E6699", tooltip="Autoguardado activo")
+    icono_tuerca_top = ft.Icon(Icons.SETTINGS_OUTLINED, size=17, color="#1D456B")
+    lbl_tuerca_top = ft.Text("Guía", size=12, weight=ft.FontWeight.W_600, color="#1D456B")
+
+    btn_tuerca_top = ft.Container(
+        bgcolor="#D7E8F7",
+        padding=pad_sym(horizontal=12, vertical=8),
+        border_radius=14,
+        border=borde_all(1, "#2E6699"),
+        ink=True,
+        tooltip="Abrir guía completa y buscador",
+        on_click=alternar_panel_guia,
+        content=ft.Row(spacing=5, controls=[icono_tuerca_top, lbl_tuerca_top]),
+    )
+
+    def encabezado_duque_artes():
+        return ft.Row(
+            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            controls=[
+                ft.Row(
+                    spacing=10,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    controls=[
+                        widget_logo_duque_artes(),
+                        ft.Column(
+                            spacing=1,
+                            controls=[
+                                ft.Row(
+                                    spacing=5,
+                                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                                    controls=[txt_titulo_app, icono_guardado],
+                                ),
+                                ft.Text(fecha_legible().split(" • ")[0], size=11, color=TEXTO_SUAVE),
+                            ],
+                        ),
+                    ],
+                ),
+                btn_tuerca_top,
+            ],
+        )
+
+    # =========================================================
+    # 1. PESTAÑA COTIZAR (AZUL CATÁLOGO / VERDE PERSONALIZADO / CAFÉ RESTAURACIÓN)
+    # =========================================================
+    def al_cambiar_nombre(e=None):
+        autoguardar_borrador()
+        recalcular_en_vivo()
+
+    txt_pieza = campo(
+        "Nombre del producto o encargo (ej. Virgen, Cuadro)",
+        value=borrador.get("pieza", ""),
+        on_change=al_cambiar_nombre,
+    )
+    dd_material = ft.Dropdown(
+        label="Material del inventario",
+        expand=True,
+        bgcolor="#FFFFFF",
+        border_color="#D2DCE6",
+        border_radius=14,
+    )
+    txt_cant_usada = campo("Cant.", keyboard=ft.KeyboardType.NUMBER, width=85)
+
+    txt_mat_libre_nombre = campo("Otro material no listado (escríbelo aquí)", expand=True)
+    txt_mat_libre_costo = campo("Costo usado ($)", keyboard=ft.KeyboardType.NUMBER, width=125)
+
+    lista_items_ui = ft.Column(spacing=6)
+    lbl_aviso_cotizar = ft.Text("", size=12, weight=ft.FontWeight.W_600)
+
+    badge_modo = ft.Container(padding=pad_sym(horizontal=12, vertical=8), border_radius=12)
+    tarjeta_resultado = ft.Container(padding=15, border_radius=18)
+    lbl_titulo_precio = ft.Text("Precio sugerido al cliente", size=12, weight=ft.FontWeight.W_600)
+    lbl_precio_final = ft.Text("$0", size=30, weight=ft.FontWeight.BOLD)
+    lbl_desglose_1 = ft.Text("", size=12, color=TEXTO_PRINCIPAL)
+    lbl_desglose_2 = ft.Text("", size=12, color=TEXTO_PRINCIPAL)
+    lbl_desglose_3 = ft.Text("", size=12, weight=ft.FontWeight.W_600)
+    lbl_ahorro_sug = ft.Text("", size=12, weight=ft.FontWeight.BOLD, color="#7A5238")
+    btn_registrar_venta_ui = ft.Container(
+        padding=pad_sym(horizontal=12, vertical=12),
+        border_radius=14,
+        ink=True,
+        expand=True,
+        content=ft.Row(
+            alignment=ft.MainAxisAlignment.CENTER,
+            spacing=6,
+            controls=[
+                ft.Icon(Icons.CHECK_CIRCLE_OUTLINE, color="#FFFFFF", size=18),
+                ft.Text("Registrar Venta", color="#FFFFFF", weight=ft.FontWeight.W_600, size=13),
+            ],
+        ),
+    )
+
+    def recalcular_en_vivo(e=None):
+        autoguardar_borrador()
+        try:
+            horas = float((txt_horas.value or "0").replace(",", "."))
+            valor_h = float((txt_valor_hora.value or "0").replace(",", "."))
+            margen = float((txt_margen.value or "0").replace(",", "."))
+        except ValueError:
+            return
+
+        t = TEMAS_MODO[estado["modo"]]
+        costo_mat = sum(x["subtotal"] for x in estado["items_pieza"])
+        indirectos = costo_mat * 0.10
+        modo = estado["modo"]
+
+        factor_mo = 1.35 if modo == "Restauracion" else 1.0
+        mano_obra = max(horas, 0) * max(valor_h, 0) * factor_mo
+        costo_base = costo_mat + indirectos + mano_obra
+
+        recargo_pers = costo_base * 0.20 if modo == "Personalizado" else 0.0
+        ganancia_taller = (costo_base * (max(margen, 0) / 100.0)) + recargo_pers
+        precio_final = costo_base + ganancia_taller
+
+        sueldo_y_ganancia = mano_obra + ganancia_taller
+        pct_ahorro = datos["ahorro"]["porcentaje_regla"]
+        ahorro_sug = sueldo_y_ganancia * (pct_ahorro / 100.0)
+
+        nombre_auto = txt_pieza.value.strip() or f"Pieza {modo} #{len(datos['ventas']) + 1}"
+
+        estado["calculo_actual"] = {
+            "pieza": nombre_auto,
+            "modo": modo,
+            "horas": max(horas, 0),
+            "margen": max(margen, 0),
+            "total": precio_final,
+            "ganancia": sueldo_y_ganancia,
+            "ahorro": ahorro_sug,
+        }
+
+        tarjeta_resultado.bgcolor = t["chip_bg"]
+        tarjeta_resultado.border = borde_all(1.5, t["acento"])
+        lbl_titulo_precio.color = t["acento_oscuro"]
+        lbl_precio_final.value = pesos(precio_final)
+        lbl_precio_final.color = t["acento_oscuro"]
+        lbl_desglose_1.value = f"• Materiales + desgaste taller: {pesos(costo_mat + indirectos)}"
+        lbl_desglose_2.value = f"• Tu pago por tiempo ({horas:g}h): {pesos(mano_obra)}"
+        lbl_desglose_3.value = f"• Ganancia neta Duque Artes ({margen:g}%): {pesos(ganancia_taller)}"
+        lbl_desglose_3.color = t["acento"]
+        lbl_ahorro_sug.value = f"• Ahorro sugerido ({pct_ahorro:.0f}%): {pesos(ahorro_sug)}"
+        btn_registrar_venta_ui.bgcolor = t["acento"]
+        page.update()
+
+    txt_horas = campo("Horas", value=borrador.get("horas", "3"), keyboard=ft.KeyboardType.NUMBER, expand=True, on_change=recalcular_en_vivo)
+    txt_valor_hora = campo("Tu hora ($)", value=borrador.get("valor_hora", "12000"), keyboard=ft.KeyboardType.NUMBER, expand=True, on_change=recalcular_en_vivo)
+    txt_margen = campo("Margen (%)", value=borrador.get("margen", "40"), keyboard=ft.KeyboardType.NUMBER, expand=True, on_change=recalcular_en_vivo)
+
+    fila_modos = ft.Row(spacing=8)
+
+    def seleccionar_modo(nuevo_modo):
+        estado["modo"] = nuevo_modo
+        aplicar_tema_global()
+        dibujar_modos()
+        recalcular_en_vivo()
+
+    def dibujar_modos():
+        info_modos = {
+            "Catalogo": "CATÁLOGO (AZUL): Piezas fijas del taller. Cobra materiales + horas normales + margen.",
+            "Personalizado": "PERSONALIZADO (VERDE +20%): Suma 20% extra por diseño único y colores a medida.",
+            "Restauracion": "RESTAURACIÓN (CAFÉ +35% HORA): Aumenta el valor de tu hora por trabajo delicado.",
+        }
+        t = TEMAS_MODO[estado["modo"]]
+        badge_modo.bgcolor = t["chip_bg"]
+        badge_modo.content = ft.Text(info_modos[estado["modo"]], size=12, color=t["acento_oscuro"], weight=ft.FontWeight.W_600)
+
+        fila_modos.controls.clear()
+        opciones = [
+            ("Catalogo", "Catálogo"),
+            ("Personalizado", "Personalizado"),
+            ("Restauracion", "Restauración"),
+        ]
+        for clave, titulo in opciones:
+            activo = estado["modo"] == clave
+            tm = TEMAS_MODO[clave]
+            fila_modos.controls.append(
+                ft.Container(
+                    content=ft.Text(
+                        titulo,
+                        size=12,
+                        weight=ft.FontWeight.W_700 if activo else ft.FontWeight.W_500,
+                        color=tm["acento_oscuro"] if activo else TEXTO_SUAVE,
+                        text_align=ft.TextAlign.CENTER,
+                    ),
+                    bgcolor=tm["chip_bg"] if activo else "#FFFFFF",
+                    border=borde_all(2 if activo else 1, tm["acento"] if activo else "#D2DCE6"),
+                    border_radius=12,
+                    padding=pad_sym(vertical=10, horizontal=6),
+                    expand=True,
+                    ink=True,
+                    on_click=lambda e, c=clave: seleccionar_modo(c),
+                )
+            )
+
+    def recargar_dropdown():
+        dd_material.options = [
+            ft.dropdown.Option(key=str(i), text=f"{ins['nombre']} ({pesos(ins['costo_unitario'])}/{ins['unidad']})")
+            for i, ins in enumerate(datos["insumos"])
+        ]
+
+    def refrescar_items_pieza():
+        lista_items_ui.controls.clear()
+        t = TEMAS_MODO[estado["modo"]]
+        if not estado["items_pieza"]:
+            lista_items_ui.controls.append(
+                ft.Text("Lista vacía: elige un material arriba o escribe uno libre abajo y toca +.", size=12, color=TEXTO_SUAVE)
+            )
+            return
+        for idx, it in enumerate(estado["items_pieza"]):
+            lista_items_ui.controls.append(
+                ft.Container(
+                    bgcolor=t["fondo"],
+                    padding=pad_sym(horizontal=12, vertical=6),
+                    border_radius=10,
+                    content=ft.Row(
+                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                        controls=[
+                            ft.Text(f"{it['nombre']} ({it['cantidad']} {it['unidad']})", size=13, expand=True, color=TEXTO_PRINCIPAL),
+                            ft.Text(pesos(it["subtotal"]), size=13, weight=ft.FontWeight.W_600, color=t["acento"]),
+                            ft.IconButton(
+                                icon=Icons.CLOSE,
+                                icon_size=16,
+                                icon_color=TEXTO_SUAVE,
+                                on_click=lambda e, i=idx: quitar_material(i),
+                            ),
+                        ],
+                    ),
+                )
+            )
+
+    def quitar_material(idx):
+        estado["items_pieza"].pop(idx)
+        refrescar_items_pieza()
+        recalcular_en_vivo()
+
+    def agregar_material_inventario(e):
+        if dd_material.value is None:
+            lbl_aviso_cotizar.value = "Elige un material del menú desplegable."
+            lbl_aviso_cotizar.color = CORAL_ALERTA
+            page.update()
+            return
+        try:
+            cant = float((txt_cant_usada.value or "0").replace(",", "."))
+            if cant <= 0:
+                raise ValueError
+        except ValueError:
+            lbl_aviso_cotizar.value = "Escribe una cantidad mayor a 0 antes de tocar +."
+            lbl_aviso_cotizar.color = CORAL_ALERTA
+            page.update()
+            return
+
+        ins = datos["insumos"][int(dd_material.value)]
+        estado["items_pieza"].append(
+            {
+                "nombre": ins["nombre"],
+                "cantidad": cant,
+                "unidad": ins["unidad"],
+                "subtotal": cant * ins["costo_unitario"],
+            }
+        )
+        txt_cant_usada.value = ""
+        lbl_aviso_cotizar.value = ""
+        refrescar_items_pieza()
+        recalcular_en_vivo()
+
+    def agregar_material_libre(e):
+        nombre_libre = txt_mat_libre_nombre.value.strip()
+        try:
+            costo_libre = float((txt_mat_libre_costo.value or "0").replace(",", "."))
+            if not nombre_libre or costo_libre <= 0:
+                raise ValueError
+        except ValueError:
+            lbl_aviso_cotizar.value = "Escribe el nombre del material nuevo y su costo en pesos."
+            lbl_aviso_cotizar.color = CORAL_ALERTA
+            page.update()
+            return
+
+        estado["items_pieza"].append(
+            {
+                "nombre": nombre_libre,
+                "cantidad": 1,
+                "unidad": "und",
+                "subtotal": costo_libre,
+            }
+        )
+        txt_mat_libre_nombre.value = ""
+        txt_mat_libre_costo.value = ""
+        lbl_aviso_cotizar.value = f"Material libre '{nombre_libre}' agregado."
+        lbl_aviso_cotizar.color = "#256E4D"
+        refrescar_items_pieza()
+        recalcular_en_vivo()
+
+    def guardar_en_catalogo(e):
+        nombre = txt_pieza.value.strip() or f"Producto {estado['modo']} #{len(datos['catalogo']) + 1}"
+        try:
+            horas = float((txt_horas.value or "3").replace(",", "."))
+            margen = float((txt_margen.value or "40").replace(",", "."))
+        except ValueError:
+            horas, margen = 3.0, 40.0
+
+        datos["catalogo"].insert(
+            0,
+            {
+                "nombre": nombre,
+                "modo": estado["modo"],
+                "horas": horas,
+                "margen": margen,
+                "materiales": list(estado["items_pieza"]),
+            },
+        )
+        guardar_datos(datos)
+        txt_pieza.value = nombre
+        autoguardar_borrador()
+        lbl_aviso_cotizar.value = f"'{nombre}' guardado en la pestaña Catálogo."
+        lbl_aviso_cotizar.color = "#256E4D"
+        page.update()
+        sonar_celebracion("info")
+
+    def registrar_venta(e):
+        calc = estado["calculo_actual"]
+        if not calc or calc["total"] <= 0:
+            lbl_aviso_cotizar.value = "Agrega horas o materiales para registrar la venta."
+            lbl_aviso_cotizar.color = CORAL_ALERTA
+            page.update()
+            return
+
+        fecha_texto = fecha_legible()
+        datos["ventas"].insert(
+            0,
+            {
+                "fecha": fecha_texto,
+                "pieza": calc["pieza"],
+                "modo": calc["modo"],
+                "total": calc["total"],
+                "ganancia": calc["ganancia"],
+                "ahorro": calc["ahorro"],
+            },
+        )
+        datos["ahorro"]["ahorrado"] += calc["ahorro"]
+
+        estado["items_pieza"].clear()
+        txt_pieza.value = ""
+        autoguardar_borrador()
+        refrescar_items_pieza()
+        recalcular_en_vivo()
+        lbl_aviso_cotizar.value = f"¡Venta registrada! {pesos(calc['total'])} el {fecha_texto} (+{pesos(calc['ahorro'])} ahorrados)."
+        lbl_aviso_cotizar.color = "#1E6B47"
+        page.update()
+        sonar_celebracion("venta")
+
+    btn_registrar_venta_ui.on_click = registrar_venta
+
+    tarjeta_resultado.content = ft.Column(
+        spacing=6,
+        controls=[
+            lbl_titulo_precio,
+            lbl_precio_final,
+            ft.Divider(height=8, color="#C7D5E3"),
+            lbl_desglose_1,
+            lbl_desglose_2,
+            lbl_desglose_3,
+            lbl_ahorro_sug,
+            ft.Container(height=4),
+            ft.Row(
+                spacing=8,
+                controls=[
+                    boton_suave("Guardar en Catálogo", Icons.BOOKMARK_ADD_OUTLINED, "#FFFFFF", TEXTO_PRINCIPAL, guardar_en_catalogo, expand=True),
+                    btn_registrar_venta_ui,
+                ],
+            ),
+        ],
+    )
+
+    vista_cotizar = ft.Column(
+        scroll=ft.ScrollMode.AUTO,
+        expand=True,
+        spacing=12,
+        controls=[
+            fila_modos,
+            badge_modo,
+            tarjeta(
+                ft.Column(
+                    spacing=10,
+                    controls=[
+                        txt_pieza,
+                        ft.Row(
+                            spacing=6,
+                            controls=[
+                                dd_material,
+                                txt_cant_usada,
+                                ft.Container(
+                                    content=ft.Icon(Icons.ADD, color="#2E6699", size=22),
+                                    bgcolor="#D7E8F7",
+                                    padding=13,
+                                    border_radius=14,
+                                    ink=True,
+                                    tooltip="Agregar material",
+                                    on_click=agregar_material_inventario,
                                 ),
                             ],
                         ),
-                    )
+                        ft.Row(
+                            spacing=6,
+                            controls=[
+                                txt_mat_libre_nombre,
+                                txt_mat_libre_costo,
+                                ft.Container(
+                                    content=ft.Icon(Icons.ADD, color="#7A5238", size=22),
+                                    bgcolor="#EADBC9",
+                                    padding=13,
+                                    border_radius=14,
+                                    ink=True,
+                                    tooltip="Agregar material libre",
+                                    on_click=agregar_material_libre,
+                                ),
+                            ],
+                        ),
+                        lista_items_ui,
+                        ft.Row([txt_horas, txt_valor_hora, txt_margen], spacing=8),
+                    ],
                 )
-            page.update()
-            return costo_total, precio_final
+            ),
+            tarjeta_resultado,
+            lbl_aviso_cotizar,
+        ],
+    )
 
-        def add_insumo_to_quote(e):
-            if not insumo_dd.value:
-                show_toast("Selecciona un material primero")
-                return
-            try:
-                cant = float(cant_insumo_field.value or 1)
-            except ValueError:
-                cant = 1.0
-            found = next((x for x in state["insumos"] if x["id"] == insumo_dd.value), None)
-            if found:
-                unit_cost = found["costo_paquete"] / max(1, found["unidades"])
-                quote_items.append(
-                    {
-                        "nombre": found["nombre"],
-                        "cantidad": cant,
-                        "subtotal": unit_cost * cant,
-                    }
-                )
-                recalcular()
+    # =========================================================
+    # 2. PESTAÑA CATÁLOGO (FONDO ROSADITO PASTEL)
+    # =========================================================
+    lista_catalogo_ui = ft.Column(spacing=10)
 
-        for ctrl in (horas_field, tarifa_field, extra_field, margen_field):
-            ctrl.on_change = recalcular
+    def cargar_desde_catalogo(producto):
+        txt_pieza.value = producto["nombre"]
+        txt_horas.value = str(producto["horas"])
+        txt_margen.value = str(producto["margen"])
+        estado["modo"] = producto["modo"]
+        estado["items_pieza"] = [dict(m) for m in producto["materiales"]]
 
-        def guardar_en_catalogo(e):
-            costo_total, precio_final = recalcular()
-            titulo = (nombre_field.value or "").strip() or f"Pieza {categoria_dd.value} Personalizada"
-            state["catalogo"].insert(
-                0,
-                {
-                    "id": str(uuid.uuid4())[:8],
-                    "nombre": titulo,
-                    "categoria": categoria_dd.value or "Pintura",
-                    "costo": round(costo_total),
-                    "precio": round(precio_final),
-                    "notas": f"Cotizado con {len(quote_items)} insumos y {horas_field.value}h de trabajo.",
-                },
-            )
-            autosave()
-            show_toast("¡Guardado en el Catálogo!")
+        estado["pestana"] = 0
+        nav_bar.selected_index = 0
+        aplicar_tema_global()
+        dibujar_modos()
+        refrescar_items_pieza()
+        recalcular_en_vivo()
+        contenedor_pestana.content = vista_cotizar
+        lbl_aviso_cotizar.value = f"'{producto['nombre']}' cargado en el cotizador."
+        lbl_aviso_cotizar.color = "#256E4D"
+        page.update()
 
-        def convertir_en_pedido(e):
-            _, precio_final = recalcular()
-            titulo = (nombre_field.value or "").strip() or f"Pieza {categoria_dd.value}"
-            cliente_tf = ft.TextField(label="Nombre del cliente", border_radius=10)
-            anticipo_tf = ft.TextField(
-                label="Anticipo recibido ($)",
-                value=str(int(round(precio_final * 0.5))),
-                keyboard_type=ft.KeyboardType.NUMBER,
-                border_radius=10,
-            )
-            entrega_tf = ft.TextField(
-                label="Fecha de entrega (AAAA-MM-DD)",
-                value=datetime.now().strftime("%Y-%m-%d"),
-                border_radius=10,
-            )
+    def eliminar_de_catalogo(idx):
+        datos["catalogo"].pop(idx)
+        guardar_datos(datos)
+        refrescar_catalogo()
+        page.update()
 
-            def confirmar_pedido(_):
-                cli = (cliente_tf.value or "").strip() or "Cliente WhatsApp"
-                try:
-                    ant = float(anticipo_tf.value or 0)
-                except ValueError:
-                    ant = 0.0
-                state["pedidos"].insert(
-                    0,
-                    {
-                        "id": str(uuid.uuid4())[:8],
-                        "cliente": cli,
-                        "pieza": titulo,
-                        "fecha_entrega": entrega_tf.value or datetime.now().strftime("%Y-%m-%d"),
-                        "total": round(precio_final),
-                        "anticipo": round(ant),
-                        "estado": "En proceso",
-                    },
-                )
-                if ant > 0:
-                    state["finanzas"].insert(
-                        0,
-                        {
-                            "id": str(uuid.uuid4())[:8],
-                            "tipo": "Ingreso",
-                            "concepto": f"Anticipo {titulo} ({cli})",
-                            "monto": round(ant),
-                            "fecha": datetime.now().strftime("%Y-%m-%d"),
-                        },
-                    )
-                autosave()
-                close_dialog(dlg)
-                show_toast("¡Pedido creado y anticipo registrado!")
-
-            dlg = ft.AlertDialog(
-                modal=True,
-                title=ft.Text("Convertir en Pedido", size=16, weight=ft.FontWeight.BOLD),
-                content=ft.Column(tight=True, spacing=10, controls=[cliente_tf, anticipo_tf, entrega_tf]),
-                actions=[
-                    ft.TextButton("Cancelar", on_click=lambda _: close_dialog(dlg)),
-                    ft.ElevatedButton(
-                        "Crear Pedido",
-                        bgcolor=p["primary"],
-                        color="#FFFFFF",
-                        on_click=confirmar_pedido,
+    def refrescar_catalogo():
+        lista_catalogo_ui.controls.clear()
+        tc = TEMAS_PESTANA[1]
+        if not datos["catalogo"]:
+            lista_catalogo_ui.controls.append(
+                tarjeta(
+                    bg="#FFFFFF",
+                    borde_color=tc["borde"],
+                    contenido=ft.Text(
+                        "Tu catálogo está vacío. Ve a 'Cotizar', arma cualquier producto y toca 'Guardar en Catálogo' para tenerlo aquí a la mano.",
+                        size=13,
+                        color=tc["acento_oscuro"],
                     ),
-                ],
+                )
             )
-            open_dialog(dlg)
+            return
 
-        recalcular()
-
-        return ft.Column(
-            scroll=ft.ScrollMode.AUTO,
-            spacing=12,
-            controls=[
-                ft.Container(
+        for idx, p in enumerate(datos["catalogo"]):
+            costo_mats = sum(m["subtotal"] for m in p["materiales"])
+            lista_catalogo_ui.controls.append(
+                tarjeta(
                     padding=14,
-                    bgcolor=p["card"],
-                    border_radius=14,
-                    border=ft.border.all(1, p["border"]),
-                    content=ft.Column(
-                        spacing=10,
-                        controls=[
-                            ft.Text("Cotizador Rápido de Obra", size=16, weight=ft.FontWeight.BOLD, color=p["text"]),
-                            nombre_field,
-                            categoria_dd,
-                            ft.Row(
-                                spacing=8,
-                                controls=[
-                                    insumo_dd,
-                                    cant_insumo_field,
-                                    ft.IconButton(
-                                        icon="add_circle",
-                                        icon_color=p["primary"],
-                                        icon_size=30,
-                                        tooltip="Agregar material",
-                                        on_click=add_insumo_to_quote,
-                                    ),
-                                ],
-                            ),
-                            selected_list_col,
-                            ft.Row(spacing=8, controls=[horas_field, tarifa_field]),
-                            ft.Row(spacing=8, controls=[extra_field, margen_field]),
-                        ],
-                    ),
-                ),
-                ft.Container(
-                    padding=14,
-                    bgcolor=p["primary_light"],
-                    border_radius=14,
-                    border=ft.border.all(1, p["primary"]),
-                    content=ft.Column(
+                    borde_color=tc["borde"],
+                    contenido=ft.Column(
                         spacing=8,
                         controls=[
                             ft.Row(
                                 alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                                 controls=[
-                                    ft.Text("Costo de producción:", size=13, color=p["text"]),
-                                    lbl_costo_prod,
-                                ],
-                            ),
-                            ft.Row(
-                                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                                controls=[
-                                    ft.Text("Ganancia estimada:", size=13, color=p["text"]),
-                                    lbl_ganancia,
-                                ],
-                            ),
-                            ft.Divider(height=6, color=p["border"]),
-                            ft.Row(
-                                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                                controls=[
-                                    ft.Text("PRECIO SUGERIDO:", size=14, weight=ft.FontWeight.BOLD, color=p["text"]),
-                                    lbl_precio_final,
-                                ],
-                            ),
-                            ft.Row(
-                                spacing=8,
-                                controls=[
-                                    ft.ElevatedButton(
-                                        "A Catálogo",
-                                        icon="storefront",
-                                        bgcolor=p["card"],
-                                        color=p["primary"],
+                                    ft.Column(
+                                        spacing=2,
                                         expand=True,
-                                        on_click=guardar_en_catalogo,
-                                    ),
-                                    ft.ElevatedButton(
-                                        "Crear Pedido",
-                                        icon="receipt_long",
-                                        bgcolor=p["primary"],
-                                        color="#FFFFFF",
-                                        expand=True,
-                                        on_click=convertir_en_pedido,
-                                    ),
-                                ],
-                            ),
-                        ],
-                    ),
-                ),
-            ],
-        )
-
-    # ------------------------------------------
-    # VISTA 2: CATÁLOGO
-    # ------------------------------------------
-    def build_catalogo_view() -> ft.Control:
-        p = palette()
-
-        def open_add_catalogo(e=None):
-            nom_tf = ft.TextField(label="Nombre de la pieza", border_radius=10)
-            cat_dd = ft.Dropdown(
-                label="Categoría",
-                value="Pintura",
-                options=[
-                    ft.dropdown.Option("Pintura"),
-                    ft.dropdown.Option("Madera"),
-                    ft.dropdown.Option("Restauración"),
-                    ft.dropdown.Option("Decoración"),
-                ],
-                border_radius=10,
-            )
-            costo_tf = ft.TextField(label="Costo base ($)", keyboard_type=ft.KeyboardType.NUMBER, border_radius=10)
-            precio_tf = ft.TextField(label="Precio venta ($)", keyboard_type=ft.KeyboardType.NUMBER, border_radius=10)
-            notas_tf = ft.TextField(label="Detalles / Medidas", border_radius=10)
-
-            def save_item(_):
-                if not (nom_tf.value or "").strip():
-                    show_toast("Escribe el nombre de la pieza")
-                    return
-                try:
-                    c = float(costo_tf.value or 0)
-                except ValueError:
-                    c = 0.0
-                try:
-                    pr = float(precio_tf.value or 0)
-                except ValueError:
-                    pr = 0.0
-                state["catalogo"].insert(
-                    0,
-                    {
-                        "id": str(uuid.uuid4())[:8],
-                        "nombre": nom_tf.value.strip(),
-                        "categoria": cat_dd.value or "Pintura",
-                        "costo": round(c),
-                        "precio": round(pr),
-                        "notas": (notas_tf.value or "").strip(),
-                    },
-                )
-                autosave()
-                close_dialog(dlg)
-                refresh_body()
-                show_toast("Pieza agregada al catálogo")
-
-            dlg = ft.AlertDialog(
-                modal=True,
-                title=ft.Text("Nueva Pieza en Catálogo", size=16, weight=ft.FontWeight.BOLD),
-                content=ft.Column(tight=True, spacing=8, controls=[nom_tf, cat_dd, costo_tf, precio_tf, notas_tf]),
-                actions=[
-                    ft.TextButton("Cancelar", on_click=lambda _: close_dialog(dlg)),
-                    ft.ElevatedButton("Guardar", bgcolor=p["primary"], color="#FFFFFF", on_click=save_item),
-                ],
-            )
-            open_dialog(dlg)
-
-        items_col = ft.Column(spacing=10)
-        filtrados = [
-            item
-            for item in state["catalogo"]
-            if matches_search(item["nombre"], item["categoria"], item.get("notas", ""))
-        ]
-
-        for item in filtrados:
-            ganancia_pieza = item["precio"] - item["costo"]
-
-            def make_delete(item_id):
-                return lambda _: (
-                    state.update({"catalogo": [x for x in state["catalogo"] if x["id"] != item_id]}),
-                    autosave(),
-                    refresh_body(),
-                )
-
-            def make_order(prod):
-                def _order(_):
-                    state["pedidos"].insert(
-                        0,
-                        {
-                            "id": str(uuid.uuid4())[:8],
-                            "cliente": "Cliente Nuevo",
-                            "pieza": prod["nombre"],
-                            "fecha_entrega": datetime.now().strftime("%Y-%m-%d"),
-                            "total": prod["precio"],
-                            "anticipo": 0,
-                            "estado": "En proceso",
-                        },
-                    )
-                    autosave()
-                    show_toast("Agregado a Pedidos (puedes editar cliente y anticipo)")
-
-                return _order
-
-            items_col.controls.append(
-                ft.Container(
-                    padding=12,
-                    bgcolor=p["card"],
-                    border_radius=12,
-                    border=ft.border.all(1, p["border"]),
-                    content=ft.Column(
-                        spacing=6,
-                        controls=[
-                            ft.Row(
-                                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                                controls=[
-                                    ft.Container(
-                                        padding=ft.padding.symmetric(horizontal=8, vertical=3),
-                                        bgcolor=p["primary_light"],
-                                        border_radius=6,
-                                        content=ft.Text(item["categoria"], size=11, color=p["primary"], weight=ft.FontWeight.BOLD),
-                                    ),
-                                    ft.Row(
-                                        spacing=0,
                                         controls=[
-                                            ft.IconButton(
-                                                icon="add_shopping_cart",
-                                                icon_size=19,
-                                                icon_color=p["primary"],
-                                                tooltip="Pasar a Pedido",
-                                                on_click=make_order(item),
-                                            ),
-                                            ft.IconButton(
-                                                icon="delete_outline",
-                                                icon_size=19,
-                                                icon_color="#C85A53",
-                                                tooltip="Eliminar",
-                                                on_click=make_delete(item["id"]),
+                                            ft.Text(p["nombre"], size=15, weight=ft.FontWeight.BOLD, color=TEXTO_PRINCIPAL),
+                                            ft.Text(
+                                                f"Tipo: {p['modo']} • {p['horas']}h • Margen {p['margen']}%",
+                                                size=12,
+                                                color=TEXTO_SUAVE,
                                             ),
                                         ],
                                     ),
-                                ],
-                            ),
-                            ft.Text(item["nombre"], size=15, weight=ft.FontWeight.BOLD, color=p["text"]),
-                            ft.Text(item.get("notas", ""), size=12, color=p["muted"]),
-                            ft.Row(
-                                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                                controls=[
-                                    ft.Text(f"Costo: {fmt_cop(item['costo'])}", size=12, color=p["muted"]),
-                                    ft.Text(f"Ganancia: {fmt_cop(ganancia_pieza)}", size=12, color=p["primary"], weight=ft.FontWeight.W_600),
-                                    ft.Text(fmt_cop(item["precio"]), size=15, weight=ft.FontWeight.BOLD, color=p["accent"]),
-                                ],
-                            ),
-                        ],
-                    ),
-                )
-            )
-
-        if not filtrados:
-            items_col.controls.append(ft.Text("No hay piezas que coincidan con tu búsqueda.", color=p["muted"], size=13))
-
-        return ft.Column(
-            scroll=ft.ScrollMode.AUTO,
-            spacing=10,
-            controls=[
-                ft.Row(
-                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                    controls=[
-                        ft.Text("Catálogo Duque Artes", size=16, weight=ft.FontWeight.BOLD, color=p["text"]),
-                        ft.ElevatedButton(
-                            "Nueva Pieza",
-                            icon="add",
-                            bgcolor=p["primary"],
-                            color="#FFFFFF",
-                            on_click=open_add_catalogo,
-                        ),
-                    ],
-                ),
-                items_col,
-            ],
-        )
-
-    # ------------------------------------------
-    # VISTA 3: PEDIDOS CON ANTICIPOS
-    # ------------------------------------------
-    def build_pedidos_view() -> ft.Control:
-        p = palette()
-
-        def open_new_pedido(e=None):
-            cli_tf = ft.TextField(label="Nombre del cliente", border_radius=10)
-            pieza_tf = ft.TextField(label="Pieza encargada", border_radius=10)
-            fecha_tf = ft.TextField(
-                label="Fecha entrega (AAAA-MM-DD)",
-                value=datetime.now().strftime("%Y-%m-%d"),
-                border_radius=10,
-            )
-            total_tf = ft.TextField(label="Valor total ($)", keyboard_type=ft.KeyboardType.NUMBER, border_radius=10)
-            ant_tf = ft.TextField(label="Anticipo inicial ($)", value="0", keyboard_type=ft.KeyboardType.NUMBER, border_radius=10)
-
-            def save_ped(_):
-                try:
-                    tot = float(total_tf.value or 0)
-                except ValueError:
-                    tot = 0.0
-                try:
-                    ant = float(ant_tf.value or 0)
-                except ValueError:
-                    ant = 0.0
-                cli = (cli_tf.value or "").strip() or "Cliente"
-                pza = (pieza_tf.value or "").strip() or "Encargo artesanal"
-                state["pedidos"].insert(
-                    0,
-                    {
-                        "id": str(uuid.uuid4())[:8],
-                        "cliente": cli,
-                        "pieza": pza,
-                        "fecha_entrega": fecha_tf.value or datetime.now().strftime("%Y-%m-%d"),
-                        "total": round(tot),
-                        "anticipo": round(ant),
-                        "estado": "En proceso",
-                    },
-                )
-                if ant > 0:
-                    state["finanzas"].insert(
-                        0,
-                        {
-                            "id": str(uuid.uuid4())[:8],
-                            "tipo": "Ingreso",
-                            "concepto": f"Anticipo {pza} ({cli})",
-                            "monto": round(ant),
-                            "fecha": datetime.now().strftime("%Y-%m-%d"),
-                        },
-                    )
-                autosave()
-                close_dialog(dlg)
-                refresh_body()
-                show_toast("Pedido registrado")
-
-            dlg = ft.AlertDialog(
-                modal=True,
-                title=ft.Text("Registrar Pedido", size=16, weight=ft.FontWeight.BOLD),
-                content=ft.Column(tight=True, spacing=8, controls=[cli_tf, pieza_tf, fecha_tf, total_tf, ant_tf]),
-                actions=[
-                    ft.TextButton("Cancelar", on_click=lambda _: close_dialog(dlg)),
-                    ft.ElevatedButton("Guardar", bgcolor=p["primary"], color="#FFFFFF", on_click=save_ped),
-                ],
-            )
-            open_dialog(dlg)
-
-        pedidos_col = ft.Column(spacing=10)
-        filtrados = [
-            ped
-            for ped in state["pedidos"]
-            if matches_search(ped["cliente"], ped["pieza"], ped["estado"])
-        ]
-
-        for ped in filtrados:
-            saldo = max(0, ped["total"] - ped["anticipo"])
-
-            def make_abonar(pedido_obj):
-                def _abonar(_):
-                    abono_tf = ft.TextField(
-                        label="Monto a abonar ($)",
-                        value=str(saldo),
-                        keyboard_type=ft.KeyboardType.NUMBER,
-                        border_radius=10,
-                    )
-
-                    def confirmar_abono(__):
-                        try:
-                            val = float(abono_tf.value or 0)
-                        except ValueError:
-                            val = 0.0
-                        if val > 0:
-                            pedido_obj["anticipo"] = round(pedido_obj["anticipo"] + val)
-                            if pedido_obj["anticipo"] >= pedido_obj["total"]:
-                                pedido_obj["estado"] = "Entregado y Pagado"
-                            state["finanzas"].insert(
-                                0,
-                                {
-                                    "id": str(uuid.uuid4())[:8],
-                                    "tipo": "Ingreso",
-                                    "concepto": f"Abono {pedido_obj['pieza']} ({pedido_obj['cliente']})",
-                                    "monto": round(val),
-                                    "fecha": datetime.now().strftime("%Y-%m-%d"),
-                                },
-                            )
-                            autosave()
-                            close_dialog(dlg_abono)
-                            refresh_body()
-                            show_toast("Abono sumado a Finanzas ✓")
-
-                    dlg_abono = ft.AlertDialog(
-                        modal=True,
-                        title=ft.Text("Registrar Abono / Saldo", size=16, weight=ft.FontWeight.BOLD),
-                        content=abono_tf,
-                        actions=[
-                            ft.TextButton("Cancelar", on_click=lambda __: close_dialog(dlg_abono)),
-                            ft.ElevatedButton("Registrar", bgcolor=p["primary"], color="#FFFFFF", on_click=confirmar_abono),
-                        ],
-                    )
-                    open_dialog(dlg_abono)
-
-                return _abonar
-
-            def make_del_ped(pid):
-                return lambda _: (
-                    state.update({"pedidos": [x for x in state["pedidos"] if x["id"] != pid]}),
-                    autosave(),
-                    refresh_body(),
-                )
-
-            badge_color = p["primary"] if saldo == 0 else p["accent"]
-
-            pedidos_col.controls.append(
-                ft.Container(
-                    padding=12,
-                    bgcolor=p["card"],
-                    border_radius=12,
-                    border=ft.border.all(1, p["border"]),
-                    content=ft.Column(
-                        spacing=6,
-                        controls=[
-                            ft.Row(
-                                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                                controls=[
-                                    ft.Text(ped["cliente"], size=15, weight=ft.FontWeight.BOLD, color=p["text"]),
-                                    ft.Container(
-                                        padding=ft.padding.symmetric(horizontal=8, vertical=3),
-                                        bgcolor=badge_color,
-                                        border_radius=6,
-                                        content=ft.Text(ped["estado"], size=11, color="#FFFFFF", weight=ft.FontWeight.BOLD),
-                                    ),
-                                ],
-                            ),
-                            ft.Text(f"Pieza: {ped['pieza']}", size=13, color=p["text"]),
-                            ft.Text(f"Entrega: {ped['fecha_entrega']}", size=12, color=p["muted"]),
-                            ft.Divider(height=4, color=p["border"]),
-                            ft.Row(
-                                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                                controls=[
-                                    ft.Text(f"Total: {fmt_cop(ped['total'])}", size=12, color=p["text"]),
-                                    ft.Text(f"Anticipo: {fmt_cop(ped['anticipo'])}", size=12, color=p["primary"], weight=ft.FontWeight.W_600),
-                                    ft.Text(f"Saldo: {fmt_cop(saldo)}", size=13, color="#C85A53" if saldo > 0 else p["primary"], weight=ft.FontWeight.BOLD),
-                                ],
-                            ),
-                            ft.Row(
-                                alignment=ft.MainAxisAlignment.END,
-                                controls=[
-                                    ft.TextButton(
-                                        "Registrar Abono",
-                                        icon="payments",
-                                        on_click=make_abonar(ped),
-                                    ),
                                     ft.IconButton(
-                                        icon="delete_outline",
-                                        icon_size=19,
-                                        icon_color="#C85A53",
-                                        on_click=make_del_ped(ped["id"]),
+                                        icon=Icons.DELETE_OUTLINE,
+                                        icon_size=18,
+                                        icon_color=TEXTO_SUAVE,
+                                        on_click=lambda e, i=idx: eliminar_de_catalogo(i),
                                     ),
-                                ],
-                            ),
-                        ],
-                    ),
-                )
-            )
-
-        if not filtrados:
-            pedidos_col.controls.append(ft.Text("No hay pedidos registrados con ese filtro.", color=p["muted"], size=13))
-
-        return ft.Column(
-            scroll=ft.ScrollMode.AUTO,
-            spacing=10,
-            controls=[
-                ft.Row(
-                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                    controls=[
-                        ft.Text("Pedidos y Anticipos", size=16, weight=ft.FontWeight.BOLD, color=p["text"]),
-                        ft.ElevatedButton(
-                            "Nuevo Pedido",
-                            icon="add",
-                            bgcolor=p["primary"],
-                            color="#FFFFFF",
-                            on_click=open_new_pedido,
-                        ),
-                    ],
-                ),
-                pedidos_col,
-            ],
-        )
-
-    # ------------------------------------------
-    # VISTA 4: FINANZAS
-    # ------------------------------------------
-    def build_finanzas_view() -> ft.Control:
-        p = palette()
-        ingresos = sum(m["monto"] for m in state["finanzas"] if m["tipo"] == "Ingreso")
-        gastos = sum(m["monto"] for m in state["finanzas"] if m["tipo"] == "Gasto")
-        balance = ingresos - gastos
-
-        def open_movimiento(tipo_default: str):
-            def _open(_):
-                tipo_dd = ft.Dropdown(
-                    label="Tipo de movimiento",
-                    value=tipo_default,
-                    options=[ft.dropdown.Option("Ingreso"), ft.dropdown.Option("Gasto")],
-                    border_radius=10,
-                )
-                conc_tf = ft.TextField(label="Concepto (ej. Venta cuadro / Compra madera)", border_radius=10)
-                monto_tf = ft.TextField(label="Monto ($)", keyboard_type=ft.KeyboardType.NUMBER, border_radius=10)
-
-                def save_mov(__):
-                    try:
-                        m = float(monto_tf.value or 0)
-                    except ValueError:
-                        m = 0.0
-                    if m <= 0:
-                        show_toast("Ingresa un monto mayor a 0")
-                        return
-                    state["finanzas"].insert(
-                        0,
-                        {
-                            "id": str(uuid.uuid4())[:8],
-                            "tipo": tipo_dd.value or tipo_default,
-                            "concepto": (conc_tf.value or "").strip() or tipo_default,
-                            "monto": round(m),
-                            "fecha": datetime.now().strftime("%Y-%m-%d"),
-                        },
-                    )
-                    autosave()
-                    close_dialog(dlg)
-                    refresh_body()
-                    show_toast("Movimiento guardado")
-
-                dlg = ft.AlertDialog(
-                    modal=True,
-                    title=ft.Text(f"Registrar {tipo_default}", size=16, weight=ft.FontWeight.BOLD),
-                    content=ft.Column(tight=True, spacing=8, controls=[tipo_dd, conc_tf, monto_tf]),
-                    actions=[
-                        ft.TextButton("Cancelar", on_click=lambda __: close_dialog(dlg)),
-                        ft.ElevatedButton("Guardar", bgcolor=p["primary"], color="#FFFFFF", on_click=save_mov),
-                    ],
-                )
-                open_dialog(dlg)
-
-            return _open
-
-        movs_col = ft.Column(spacing=8)
-        filtrados = [
-            m
-            for m in state["finanzas"]
-            if matches_search(m["concepto"], m["tipo"], m["fecha"])
-        ]
-
-        for mov in filtrados:
-            es_ing = mov["tipo"] == "Ingreso"
-
-            def make_del_mov(mid):
-                return lambda _: (
-                    state.update({"finanzas": [x for x in state["finanzas"] if x["id"] != mid]}),
-                    autosave(),
-                    refresh_body(),
-                )
-
-            movs_col.controls.append(
-                ft.Container(
-                    padding=10,
-                    bgcolor=p["card"],
-                    border_radius=10,
-                    border=ft.border.all(1, p["border"]),
-                    content=ft.Row(
-                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                        controls=[
-                            ft.Column(
-                                spacing=2,
-                                expand=True,
-                                controls=[
-                                    ft.Text(mov["concepto"], size=13, weight=ft.FontWeight.W_600, color=p["text"]),
-                                    ft.Text(f"{mov['tipo']} · {mov['fecha']}", size=11, color=p["muted"]),
                                 ],
                             ),
                             ft.Text(
-                                f"{'+' if es_ing else '-'} {fmt_cop(mov['monto'])}",
-                                size=13,
-                                weight=ft.FontWeight.BOLD,
-                                color=p["primary"] if es_ing else "#C85A53",
+                                f"Costo materiales ({len(p['materiales'])}): {pesos(costo_mats)}",
+                                size=12,
+                                color=tc["acento"],
+                                weight=ft.FontWeight.W_600,
                             ),
-                            ft.IconButton(
-                                icon="delete_outline",
-                                icon_size=18,
-                                icon_color=p["muted"],
-                                on_click=make_del_mov(mov["id"]),
+                            boton_suave(
+                                "Cargar en Cotizador",
+                                Icons.PLAY_ARROW_ROUNDED,
+                                tc["chip_bg"],
+                                tc["acento_oscuro"],
+                                lambda e, pl=p: cargar_desde_catalogo(pl),
                             ),
                         ],
                     ),
                 )
             )
 
-        return ft.Column(
-            scroll=ft.ScrollMode.AUTO,
-            spacing=10,
-            controls=[
-                ft.Row(
-                    spacing=8,
+    vista_catalogo = ft.Column(
+        scroll=ft.ScrollMode.AUTO,
+        expand=True,
+        spacing=12,
+        controls=[
+            ft.Text("Catálogo de Productos", size=20, weight=ft.FontWeight.BOLD, color="#6E2E43"),
+            ft.Text("Piezas guardadas para cotizar con un toque", size=13, color=TEXTO_SUAVE),
+            lista_catalogo_ui,
+        ],
+    )
+
+    # =========================================================
+    # 3. PESTAÑA FINANZAS (FONDO VERDECITO PASTEL)
+    # =========================================================
+    txt_gasto_desc = campo("¿En qué gastaste? (escribe cualquier concepto)")
+    txt_gasto_monto = campo("Monto ($)", keyboard=ft.KeyboardType.NUMBER, expand=True)
+    dd_gasto_cat = ft.Dropdown(
+        label="Categoría",
+        value="Materiales y Pinturas",
+        expand=True,
+        bgcolor="#FFFFFF",
+        border_color="#C0E3CF",
+        border_radius=14,
+        options=[
+            ft.dropdown.Option("Materiales y Pinturas"),
+            ft.dropdown.Option("Empaques y Envíos"),
+            ft.dropdown.Option("Herramientas y Taller"),
+            ft.dropdown.Option("Gastos Personales"),
+        ],
+    )
+    txt_abono = campo("Ahorro manual hoy ($)", keyboard=ft.KeyboardType.NUMBER, expand=True)
+    txt_meta_monto = campo("Meta personal ($)", keyboard=ft.KeyboardType.NUMBER, expand=True)
+    txt_regla_pct = campo("% ahorro por venta", keyboard=ft.KeyboardType.NUMBER, expand=True)
+    lbl_aviso_finanzas = ft.Text("", size=12, weight=ft.FontWeight.W_600)
+    panel_finanzas = ft.Column(spacing=10)
+    lista_ventas_ui = ft.Column(spacing=8)
+    lista_gastos_ui = ft.Column(spacing=8)
+
+    def refrescar_finanzas():
+        panel_finanzas.controls.clear()
+        lista_ventas_ui.controls.clear()
+        lista_gastos_ui.controls.clear()
+        tf = TEMAS_PESTANA[2]
+
+        ah = datos["ahorro"]
+        meta = max(ah["meta_monto"], 1.0)
+        actual = ah["ahorrado"]
+        progreso = min(actual / meta, 1.0)
+
+        txt_meta_monto.value = str(int(ah["meta_monto"]))
+        txt_regla_pct.value = str(int(ah["porcentaje_regla"]))
+
+        total_vendido = sum(v["total"] for v in datos["ventas"])
+        total_gastado = sum(g["monto"] for g in datos["gastos"])
+        balance_neto = total_vendido - total_gastado
+
+        panel_finanzas.controls.append(
+            tarjeta(
+                bg=tf["chip_bg"],
+                borde_color=tf["acento"],
+                contenido=ft.Column(
+                    spacing=6,
                     controls=[
-                        ft.Container(
-                            expand=True,
-                            padding=10,
-                            bgcolor=p["card"],
-                            border_radius=12,
-                            border=ft.border.all(1, p["border"]),
-                            content=ft.Column(
-                                spacing=2,
-                                controls=[
-                                    ft.Text("Ingresos", size=11, color=p["muted"]),
-                                    ft.Text(fmt_cop(ingresos), size=14, weight=ft.FontWeight.BOLD, color=p["primary"]),
-                                ],
-                            ),
-                        ),
-                        ft.Container(
-                            expand=True,
-                            padding=10,
-                            bgcolor=p["card"],
-                            border_radius=12,
-                            border=ft.border.all(1, p["border"]),
-                            content=ft.Column(
-                                spacing=2,
-                                controls=[
-                                    ft.Text("Gastos", size=11, color=p["muted"]),
-                                    ft.Text(fmt_cop(gastos), size=14, weight=ft.FontWeight.BOLD, color="#C85A53"),
-                                ],
-                            ),
-                        ),
-                        ft.Container(
-                            expand=True,
-                            padding=10,
-                            bgcolor=p["primary_light"],
-                            border_radius=12,
-                            border=ft.border.all(1, p["primary"]),
-                            content=ft.Column(
-                                spacing=2,
-                                controls=[
-                                    ft.Text("Ganancia Neta", size=11, color=p["text"]),
-                                    ft.Text(fmt_cop(balance), size=14, weight=ft.FontWeight.BOLD, color=p["text"]),
-                                ],
-                            ),
+                        ft.Text("Ahorro acumulado", size=12, weight=ft.FontWeight.W_600, color=tf["acento_oscuro"]),
+                        ft.Text(pesos(actual), size=26, weight=ft.FontWeight.BOLD, color=tf["acento_oscuro"]),
+                        ft.ProgressBar(value=progreso, color=tf["acento"], bgcolor="#FFFFFF", height=9, border_radius=5),
+                        ft.Text(f"Progreso hacia tu meta personal ({pesos(meta)}): {progreso*100:.0f}%", size=11, color=tf["acento"]),
+                        ft.Divider(height=6, color=tf["borde"]),
+                        ft.Row(
+                            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                            controls=[
+                                ft.Text(f"Vendido: {pesos(total_vendido)}", size=12, weight=ft.FontWeight.W_600, color=tf["acento"]),
+                                ft.Text(f"Gastado: {pesos(total_gastado)}", size=12, weight=ft.FontWeight.W_600, color=CORAL_ALERTA),
+                                ft.Text(f"Libre: {pesos(balance_neto)}", size=12, weight=ft.FontWeight.BOLD, color=TEXTO_PRINCIPAL),
+                            ],
                         ),
                     ],
                 ),
-                ft.Row(
-                    spacing=8,
-                    controls=[
-                        ft.ElevatedButton(
-                            "+ Ingreso",
-                            bgcolor=p["primary"],
-                            color="#FFFFFF",
-                            expand=True,
-                            on_click=open_movimiento("Ingreso"),
-                        ),
-                        ft.ElevatedButton(
-                            "+ Gasto",
-                            bgcolor=p["accent"],
-                            color="#FFFFFF",
-                            expand=True,
-                            on_click=open_movimiento("Gasto"),
-                        ),
-                    ],
-                ),
-                movs_col,
-            ],
+            )
         )
 
-    # ------------------------------------------
-    # VISTA 5: INSUMOS
-    # ------------------------------------------
-    def build_insumos_view() -> ft.Control:
-        p = palette()
-
-        def open_add_insumo(e=None):
-            nom_tf = ft.TextField(label="Nombre del material", border_radius=10)
-            cat_dd = ft.Dropdown(
-                label="Tipo",
-                value="Pintura",
-                options=[
-                    ft.dropdown.Option("Pintura"),
-                    ft.dropdown.Option("Madera"),
-                    ft.dropdown.Option("Restauración"),
-                    ft.dropdown.Option("Acabado"),
-                    ft.dropdown.Option("Herramientas"),
-                ],
-                border_radius=10,
-            )
-            costo_tf = ft.TextField(label="Costo compra ($)", keyboard_type=ft.KeyboardType.NUMBER, border_radius=10)
-            unid_tf = ft.TextField(
-                label="Usos / Unidades por compra",
-                value="1",
-                keyboard_type=ft.KeyboardType.NUMBER,
-                border_radius=10,
-            )
-            stock_tf = ft.TextField(
-                label="Cantidad disponible",
-                value="1",
-                keyboard_type=ft.KeyboardType.NUMBER,
-                border_radius=10,
-            )
-
-            def save_ins(_):
-                if not (nom_tf.value or "").strip():
-                    show_toast("Escribe el nombre del insumo")
-                    return
-                try:
-                    c = float(costo_tf.value or 0)
-                except ValueError:
-                    c = 0.0
-                try:
-                    u = max(1, int(float(unid_tf.value or 1)))
-                except ValueError:
-                    u = 1
-                try:
-                    st = max(0, int(float(stock_tf.value or 1)))
-                except ValueError:
-                    st = 1
-
-                state["insumos"].insert(
-                    0,
-                    {
-                        "id": str(uuid.uuid4())[:8],
-                        "nombre": nom_tf.value.strip(),
-                        "categoria": cat_dd.value or "Pintura",
-                        "costo_paquete": round(c),
-                        "unidades": u,
-                        "stock": st,
-                    },
-                )
-                autosave()
-                close_dialog(dlg)
-                refresh_body()
-                show_toast("Insumo agregado al banco")
-
-            dlg = ft.AlertDialog(
-                modal=True,
-                title=ft.Text("Nuevo Insumo", size=16, weight=ft.FontWeight.BOLD),
-                content=ft.Column(tight=True, spacing=8, controls=[nom_tf, cat_dd, costo_tf, unid_tf, stock_tf]),
-                actions=[
-                    ft.TextButton("Cancelar", on_click=lambda _: close_dialog(dlg)),
-                    ft.ElevatedButton("Guardar", bgcolor=p["primary"], color="#FFFFFF", on_click=save_ins),
-                ],
-            )
-            open_dialog(dlg)
-
-        ins_col = ft.Column(spacing=8)
-        filtrados = [
-            ins
-            for ins in state["insumos"]
-            if matches_search(ins["nombre"], ins["categoria"])
+        barras = ft.Column(spacing=7)
+        barras.controls.append(ft.Text("¿En qué se va la plata?", size=14, weight=ft.FontWeight.BOLD, color=TEXTO_PRINCIPAL))
+        categorias = [
+            ("Materiales y Pinturas", "#1E6B47"),
+            ("Empaques y Envíos", "#7A5238"),
+            ("Herramientas y Taller", "#2E6699"),
+            ("Gastos Personales", CORAL_ALERTA),
         ]
-
-        for ins in filtrados:
-            unit_cost = ins["costo_paquete"] / max(1, ins["unidades"])
-
-            def make_del_ins(iid):
-                return lambda _: (
-                    state.update({"insumos": [x for x in state["insumos"] if x["id"] != iid]}),
-                    autosave(),
-                    refresh_body(),
-                )
-
-            ins_col.controls.append(
-                ft.Container(
-                    padding=12,
-                    bgcolor=p["card"],
-                    border_radius=12,
-                    border=ft.border.all(1, p["border"]),
-                    content=ft.Row(
-                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                        controls=[
-                            ft.Column(
-                                spacing=3,
-                                expand=True,
-                                controls=[
-                                    ft.Text(ins["nombre"], size=14, weight=ft.FontWeight.BOLD, color=p["text"]),
-                                    ft.Text(
-                                        f"{ins['categoria']} · Paquete: {fmt_cop(ins['costo_paquete'])} ({ins['unidades']} usos)",
-                                        size=11,
-                                        color=p["muted"],
-                                    ),
-                                    ft.Text(
-                                        f"Costo unitario: {fmt_cop(unit_cost)} · Stock: {ins['stock']}",
-                                        size=12,
-                                        weight=ft.FontWeight.W_600,
-                                        color=p["primary"],
-                                    ),
-                                ],
-                            ),
-                            ft.IconButton(
-                                icon="delete_outline",
-                                icon_size=19,
-                                icon_color="#C85A53",
-                                on_click=make_del_ins(ins["id"]),
-                            ),
-                        ],
-                    ),
+        for cat, col_b in categorias:
+            suma = sum(g["monto"] for g in datos["gastos"] if g["categoria"] == cat)
+            pct = (suma / total_gastado) if total_gastado > 0 else 0.0
+            barras.controls.append(
+                ft.Column(
+                    spacing=2,
+                    controls=[
+                        ft.Row(
+                            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                            controls=[
+                                ft.Text(cat, size=12, color=TEXTO_PRINCIPAL),
+                                ft.Text(f"{pesos(suma)} ({pct*100:.0f}%)", size=12, weight=ft.FontWeight.W_600, color=TEXTO_PRINCIPAL),
+                            ],
+                        ),
+                        ft.ProgressBar(value=pct, color=col_b, bgcolor=tf["fondo"], height=7, border_radius=4),
+                    ],
                 )
             )
+        panel_finanzas.controls.append(tarjeta(barras, borde_color=tf["borde"]))
 
-        return ft.Column(
-            scroll=ft.ScrollMode.AUTO,
-            spacing=10,
-            controls=[
-                ft.Row(
-                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                    controls=[
-                        ft.Text("Banco de Insumos", size=16, weight=ft.FontWeight.BOLD, color=p["text"]),
-                        ft.ElevatedButton(
-                            "Nuevo Insumo",
-                            icon="add",
-                            bgcolor=p["primary"],
-                            color="#FFFFFF",
-                            on_click=open_add_insumo,
-                        ),
-                    ],
-                ),
-                ins_col,
-            ],
-        )
-
-    # ==========================================
-    # NAVEGACIÓN Y RENDER GENERAL
-    # ==========================================
-    def refresh_body():
-        tab = active_tab[0]
-        if tab == "cotizar":
-            body_container.content = build_cotizar_view()
-        elif tab == "catalogo":
-            body_container.content = build_catalogo_view()
-        elif tab == "pedidos":
-            body_container.content = build_pedidos_view()
-        elif tab == "finanzas":
-            body_container.content = build_finanzas_view()
+        if not datos["ventas"]:
+            lista_ventas_ui.controls.append(ft.Text("Aún no has registrado ventas.", size=12, color=TEXTO_SUAVE))
         else:
-            body_container.content = build_insumos_view()
-        build_nav()
+            for v in datos["ventas"]:
+                lista_ventas_ui.controls.append(
+                    tarjeta(
+                        padding=12,
+                        borde_color=tf["borde"],
+                        contenido=ft.Column(
+                            spacing=3,
+                            controls=[
+                                ft.Row(
+                                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                                    controls=[
+                                        ft.Text(f"Vendiste: {v['pieza']} ({v['modo']})", size=13, weight=ft.FontWeight.W_600, color=TEXTO_PRINCIPAL, expand=True),
+                                        ft.Text(f"+{pesos(v['total'])}", size=14, weight=ft.FontWeight.BOLD, color=tf["acento"]),
+                                    ],
+                                ),
+                                ft.Text(f"Fecha: {v['fecha']}", size=11, color=TEXTO_SUAVE),
+                                ft.Text(f"Ahorro apartado en esta venta: {pesos(v['ahorro'])}", size=11, weight=ft.FontWeight.W_600, color=tf["acento"]),
+                            ],
+                        ),
+                    )
+                )
+
+        if not datos["gastos"]:
+            lista_gastos_ui.controls.append(ft.Text("Aún no has anotado gastos.", size=12, color=TEXTO_SUAVE))
+        else:
+            for idx, g in enumerate(datos["gastos"]):
+                lista_gastos_ui.controls.append(
+                    tarjeta(
+                        padding=12,
+                        borde_color=tf["borde"],
+                        contenido=ft.Row(
+                            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                            controls=[
+                                ft.Column(
+                                    spacing=3,
+                                    expand=True,
+                                    controls=[
+                                        ft.Text(f"Gastaste en: {g['descripcion']}", size=13, weight=ft.FontWeight.W_600, color=TEXTO_PRINCIPAL),
+                                        ft.Text(f"Categoría: {g['categoria']}", size=11, color="#7A5238", weight=ft.FontWeight.W_500),
+                                        ft.Text(f"Fecha: {g['fecha']}", size=11, color=TEXTO_SUAVE),
+                                    ],
+                                ),
+                                ft.Text(f"-{pesos(g['monto'])}", size=14, weight=ft.FontWeight.BOLD, color=CORAL_ALERTA),
+                                ft.IconButton(
+                                    icon=Icons.DELETE_OUTLINE,
+                                    icon_size=18,
+                                    icon_color=TEXTO_SUAVE,
+                                    on_click=lambda e, i=idx: eliminar_gasto(i),
+                                ),
+                            ],
+                        ),
+                    )
+                )
+
+    def agregar_gasto(e):
+        desc = txt_gasto_desc.value.strip()
+        try:
+            monto = float((txt_gasto_monto.value or "0").replace(",", "."))
+            if not desc or monto <= 0:
+                raise ValueError
+        except ValueError:
+            lbl_aviso_finanzas.value = "Escribe qué compraste y un monto válido."
+            lbl_aviso_finanzas.color = CORAL_ALERTA
+            page.update()
+            return
+        fecha_txt = fecha_legible()
+        datos["gastos"].insert(
+            0,
+            {
+                "descripcion": desc,
+                "monto": monto,
+                "categoria": dd_gasto_cat.value,
+                "fecha": fecha_txt,
+            },
+        )
+        guardar_datos(datos)
+        txt_gasto_desc.value = ""
+        txt_gasto_monto.value = ""
+        lbl_aviso_finanzas.value = f"Anotado: gastaste {pesos(monto)} en '{desc}' el {fecha_txt}."
+        lbl_aviso_finanzas.color = "#1E6B47"
+        refrescar_finanzas()
+        page.update()
+        sonar_celebracion("info")
+
+    def eliminar_gasto(idx):
+        datos["gastos"].pop(idx)
+        guardar_datos(datos)
+        refrescar_finanzas()
         page.update()
 
-    def build_nav():
-        p = palette()
-        tabs_meta = [
-            ("cotizar", "Cotizar", "calculate"),
-            ("catalogo", "Catálogo", "storefront"),
-            ("pedidos", "Pedidos", "receipt_long"),
-            ("finanzas", "Finanzas", "account_balance_wallet"),
-            ("insumos", "Insumos", "inventory_2"),
-        ]
-        nav_buttons = []
-        for key, label, icon_name in tabs_meta:
-            is_active = active_tab[0] == key
+    def abonar_ahorro(e):
+        try:
+            monto = float((txt_abono.value or "0").replace(",", "."))
+            if monto <= 0:
+                raise ValueError
+        except ValueError:
+            lbl_aviso_finanzas.value = "Ingresa un monto válido para ahorrar."
+            lbl_aviso_finanzas.color = CORAL_ALERTA
+            page.update()
+            return
+        datos["ahorro"]["ahorrado"] += monto
+        guardar_datos(datos)
+        txt_abono.value = ""
+        lbl_aviso_finanzas.value = f"Guardaste {pesos(monto)} en tu ahorro el {fecha_legible()}."
+        lbl_aviso_finanzas.color = "#1E6B47"
+        refrescar_finanzas()
+        page.update()
+        sonar_celebracion("ahorro")
 
-            def make_switch(k):
-                return lambda _: (active_tab.__setitem__(0, k), refresh_body())
+    def actualizar_meta(e):
+        try:
+            m = float((txt_meta_monto.value or "0").replace(",", "."))
+            p = float((txt_regla_pct.value or "0").replace(",", "."))
+            if m <= 0 or p < 0 or p > 100:
+                raise ValueError
+        except ValueError:
+            lbl_aviso_finanzas.value = "Revisa tu meta y porcentaje (0-100)."
+            lbl_aviso_finanzas.color = CORAL_ALERTA
+            page.update()
+            return
+        datos["ahorro"]["meta_monto"] = m
+        datos["ahorro"]["porcentaje_regla"] = p
+        guardar_datos(datos)
+        lbl_aviso_finanzas.value = "Meta personal actualizada."
+        lbl_aviso_finanzas.color = "#1E6B47"
+        refrescar_finanzas()
+        recalcular_en_vivo()
+        page.update()
 
-            nav_buttons.append(
-                ft.Container(
-                    expand=True,
-                    padding=ft.padding.symmetric(vertical=8, horizontal=2),
-                    bgcolor=p["primary_light"] if is_active else "transparent",
-                    border_radius=10,
-                    on_click=make_switch(key),
-                    content=ft.Column(
-                        horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-                        spacing=2,
+    vista_finanzas = ft.Column(
+        scroll=ft.ScrollMode.AUTO,
+        expand=True,
+        spacing=12,
+        controls=[
+            panel_finanzas,
+            tarjeta(
+                borde_color="#C0E3CF",
+                contenido=ft.Column(
+                    spacing=10,
+                    controls=[
+                        ft.Text("Anotar un gasto", size=14, weight=ft.FontWeight.BOLD, color=TEXTO_PRINCIPAL),
+                        txt_gasto_desc,
+                        ft.Row([txt_gasto_monto, dd_gasto_cat], spacing=8),
+                        boton_suave("Registrar Gasto", Icons.ADD, CORAL_BG, CORAL_ALERTA, agregar_gasto),
+                    ],
+                ),
+            ),
+            tarjeta(
+                borde_color="#C0E3CF",
+                contenido=ft.Column(
+                    spacing=10,
+                    controls=[
+                        ft.Text("Ahorro y meta personal", size=14, weight=ft.FontWeight.BOLD, color=TEXTO_PRINCIPAL),
+                        ft.Row(
+                            spacing=8,
+                            controls=[
+                                txt_abono,
+                                boton_suave("Ahorrar", Icons.SAVINGS_OUTLINED, "#D0ECDC", "#134A30", abonar_ahorro),
+                            ],
+                        ),
+                        ft.Row([txt_meta_monto, txt_regla_pct], spacing=8),
+                        boton_suave("Cambiar Meta Personal", Icons.SAVE_OUTLINED, "#E6F4EC", TEXTO_PRINCIPAL, actualizar_meta),
+                    ],
+                ),
+            ),
+            lbl_aviso_finanzas,
+            ft.Text("Ventas registradas", size=15, weight=ft.FontWeight.BOLD, color=TEXTO_PRINCIPAL),
+            lista_ventas_ui,
+            ft.Text("Gastos registrados", size=15, weight=ft.FontWeight.BOLD, color=TEXTO_PRINCIPAL),
+            lista_gastos_ui,
+        ],
+    )
+
+    # =========================================================
+    # 4. PESTAÑA INSUMOS (FONDO LAVANDA SUAVE)
+    # =========================================================
+    txt_ins_nombre = campo("Escribe cualquier material nuevo")
+    txt_ins_precio = campo("Precio ($)", keyboard=ft.KeyboardType.NUMBER, expand=True)
+    txt_ins_cant = campo("Cantidad", keyboard=ft.KeyboardType.NUMBER, expand=True)
+    dd_ins_unidad = ft.Dropdown(
+        label="Unidad",
+        value="ml",
+        width=95,
+        bgcolor="#FFFFFF",
+        border_color="#D8CFEB",
+        border_radius=14,
+        options=[
+            ft.dropdown.Option("ml"),
+            ft.dropdown.Option("gr"),
+            ft.dropdown.Option("cm"),
+            ft.dropdown.Option("und"),
+        ],
+    )
+    lbl_aviso_ins = ft.Text("", size=12, weight=ft.FontWeight.W_600)
+    lista_insumos_ui = ft.Column(spacing=8)
+
+    def refrescar_insumos():
+        lista_insumos_ui.controls.clear()
+        ti = TEMAS_PESTANA[3]
+        for idx, item in enumerate(datos["insumos"]):
+            lista_insumos_ui.controls.append(
+                tarjeta(
+                    padding=12,
+                    borde_color=ti["borde"],
+                    contenido=ft.Row(
+                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                         controls=[
-                            ft.Icon(
-                                name=icon_name,
-                                size=20,
-                                color=p["primary"] if is_active else p["muted"],
+                            ft.Column(
+                                spacing=2,
+                                expand=True,
+                                controls=[
+                                    ft.Text(item["nombre"], size=13, weight=ft.FontWeight.W_600, color=TEXTO_PRINCIPAL),
+                                    ft.Text(f"{pesos(item['precio'])} por {item['cantidad']:g} {item['unidad']}", size=11, color=TEXTO_SUAVE),
+                                ],
                             ),
-                            ft.Text(
-                                label,
-                                size=10,
-                                weight=ft.FontWeight.BOLD if is_active else ft.FontWeight.NORMAL,
-                                color=p["primary"] if is_active else p["muted"],
+                            ft.Container(
+                                content=ft.Text(f"{pesos(item['costo_unitario'])}/{item['unidad']}", size=12, weight=ft.FontWeight.BOLD, color=ti["acento"]),
+                                bgcolor=ti["chip_bg"],
+                                padding=pad_sym(horizontal=10, vertical=6),
+                                border_radius=10,
+                            ),
+                            ft.IconButton(
+                                icon=Icons.DELETE_OUTLINE,
+                                icon_size=18,
+                                icon_color=TEXTO_SUAVE,
+                                on_click=lambda e, i=idx: eliminar_insumo(i),
                             ),
                         ],
                     ),
                 )
             )
-        nav_container.bgcolor = p["card"]
-        nav_container.border = ft.border.only(top=ft.BorderSide(1, p["border"]))
-        nav_container.padding = ft.padding.symmetric(horizontal=6, vertical=6)
-        nav_container.content = ft.Row(spacing=4, controls=nav_buttons)
 
-    def on_search_change(e):
-        search_query[0] = e.control.value or ""
-        refresh_body()
+    def agregar_insumo(e):
+        nombre = txt_ins_nombre.value.strip()
+        try:
+            precio = float((txt_ins_precio.value or "0").replace(",", "."))
+            cant = float((txt_ins_cant.value or "0").replace(",", "."))
+            if not nombre or precio <= 0 or cant <= 0:
+                raise ValueError
+        except ValueError:
+            lbl_aviso_ins.value = "Escribe nombre, precio y cantidad válidos."
+            lbl_aviso_ins.color = CORAL_ALERTA
+            page.update()
+            return
 
-    def render_app():
-        p = palette()
-        page.bgcolor = p["bg"]
-        save_badge.color = p["primary"]
+        datos["insumos"].insert(
+            0,
+            {
+                "nombre": nombre,
+                "precio": precio,
+                "cantidad": cant,
+                "unidad": dd_ins_unidad.value,
+                "costo_unitario": precio / cant,
+            },
+        )
+        guardar_datos(datos)
+        txt_ins_nombre.value = ""
+        txt_ins_precio.value = ""
+        txt_ins_cant.value = ""
+        lbl_aviso_ins.value = f"'{nombre}' agregado a tu banco de insumos."
+        lbl_aviso_ins.color = "#5C4985"
+        refrescar_insumos()
+        recargar_dropdown()
+        page.update()
+        sonar_celebracion("info")
 
-        header = ft.Container(
-            bgcolor=p["card"],
-            padding=ft.padding.only(left=14, right=10, top=14, bottom=10),
-            border=ft.border.only(bottom=ft.BorderSide(1, p["border"])),
-            content=ft.Column(
-                spacing=8,
-                controls=[
-                    ft.Row(
-                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                        controls=[
-                            ft.Column(
-                                spacing=1,
-                                controls=[
-                                    ft.Text("Duque Artes", size=20, weight=ft.FontWeight.BOLD, color=p["text"]),
-                                    save_badge,
-                                ],
-                            ),
-                            ft.IconButton(
-                                icon="settings",
-                                icon_color=p["primary"],
-                                tooltip="Guía de ayuda y tema",
-                                on_click=open_settings_guide,
-                            ),
-                        ],
-                    ),
-                    ft.TextField(
-                        hint_text="Buscar pieza, cliente, insumo o movimiento...",
-                        value=search_query[0],
-                        prefix_icon="search",
-                        height=40,
-                        text_size=13,
-                        content_padding=ft.padding.symmetric(horizontal=12, vertical=0),
-                        border_radius=12,
-                        bgcolor=p["soft"],
-                        border_color="transparent",
-                        on_change=on_search_change,
-                    ),
-                ],
+    def eliminar_insumo(idx):
+        datos["insumos"].pop(idx)
+        guardar_datos(datos)
+        refrescar_insumos()
+        recargar_dropdown()
+        page.update()
+
+    vista_insumos = ft.Column(
+        scroll=ft.ScrollMode.AUTO,
+        expand=True,
+        spacing=12,
+        controls=[
+            ft.Text("Banco de Insumos (24 base + los tuyos)", size=19, weight=ft.FontWeight.BOLD, color="#3E2F5E"),
+            tarjeta(
+                borde_color="#D8CFEB",
+                contenido=ft.Column(
+                    spacing=10,
+                    controls=[
+                        txt_ins_nombre,
+                        ft.Row([txt_ins_precio, txt_ins_cant, dd_ins_unidad], spacing=8),
+                        boton_suave("Guardar Nuevo Material", Icons.ADD, "#E2DAF0", "#3E2F5E", agregar_insumo),
+                    ],
+                ),
             ),
-        )
+            lbl_aviso_ins,
+            lista_insumos_ui,
+        ],
+    )
 
-        page.controls.clear()
-        page.add(
-            ft.Column(
+    # =========================================================
+    # ESTRUCTURA GENERAL + MARCA DE AGUA SUTIL ABAJO A LA DERECHA
+    # =========================================================
+    contenedor_pestana = ft.Container(content=vista_cotizar, expand=True)
+
+    columna_principal = ft.Container(
+        expand=True,
+        padding=18,
+        width=640,
+        content=ft.Column(
+            expand=True,
+            spacing=12,
+            controls=[
+                encabezado_duque_artes(),
+                panel_guia_completa,
+                contenedor_pestana,
+            ],
+        ),
+    )
+
+    def cambiar_pestana(e):
+        idx = e.control.selected_index
+        estado["pestana"] = idx
+        aplicar_tema_global()
+        if idx == 0:
+            recargar_dropdown()
+            recalcular_en_vivo()
+            contenedor_pestana.content = vista_cotizar
+        elif idx == 1:
+            refrescar_catalogo()
+            contenedor_pestana.content = vista_catalogo
+        elif idx == 2:
+            refrescar_finanzas()
+            contenedor_pestana.content = vista_finanzas
+        else:
+            refrescar_insumos()
+            contenedor_pestana.content = vista_insumos
+        page.update()
+
+    nav_bar = ft.NavigationBar(
+        selected_index=0,
+        bgcolor="#FFFFFF",
+        indicator_color="#D7E8F7",
+        on_change=cambiar_pestana,
+        destinations=[
+            ft.NavigationBarDestination(icon=Icons.CALCULATE_OUTLINED, selected_icon=Icons.CALCULATE, label="Cotizar"),
+            ft.NavigationBarDestination(icon=Icons.GRID_VIEW_OUTLINED, selected_icon=Icons.GRID_VIEW_ROUNDED, label="Catálogo"),
+            ft.NavigationBarDestination(icon=Icons.SAVINGS_OUTLINED, selected_icon=Icons.SAVINGS, label="Finanzas"),
+            ft.NavigationBarDestination(icon=Icons.INVENTORY_2_OUTLINED, selected_icon=Icons.INVENTORY_2, label="Insumos"),
+        ],
+    )
+    page.navigation_bar = nav_bar
+
+    aplicar_tema_global()
+    dibujar_modos()
+    recargar_dropdown()
+    refrescar_items_pieza()
+    recalcular_en_vivo()
+
+    marca_agua = ft.Container(
+        right=-12,
+        bottom=6,
+        ignore_interactions=True,
+        content=ft.Icon(
+            Icons.ATTACH_MONEY_ROUNDED,
+            size=165,
+            color="#7A5238",
+            opacity=0.05,
+        ),
+    )
+
+    capa_principal = ft.Stack(
+        expand=True,
+        controls=[
+            marca_agua,
+            ft.Row(
+                alignment=ft.MainAxisAlignment.CENTER,
+                vertical_alignment=ft.CrossAxisAlignment.STRETCH,
                 expand=True,
-                spacing=0,
-                controls=[header, body_container, nav_container],
-            )
-        )
-        refresh_body()
+                controls=[columna_principal],
+            ),
+        ],
+    )
 
-    render_app()
+    page.add(capa_principal)
 
 
 if __name__ == "__main__":
