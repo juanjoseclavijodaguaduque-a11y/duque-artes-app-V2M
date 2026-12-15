@@ -1,0 +1,7 @@
+INSTRUCCIONES RAPIDAS PARA SUBIR A GITHUB:
+1. Extrae este archivo ZIP en una carpeta nueva en tu computador.
+2. Abre tu repositorio 'duque-artes-app' en GitHub.
+3. Haz clic en 'Add file' -> 'Upload files'.
+4. Arrastra TODO el contenido extraido (main.py, requirements.txt, pyproject.toml y la carpeta .github) al mismo tiempo.
+5. Haz clic en el boton verde 'Commit changes'.
+6. Ve a la pestana 'Actions' y espera a que termine en verde para descargar 'DuqueArtes-APK'.

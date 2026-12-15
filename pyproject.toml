@@ -1,0 +1,12 @@
+[project]
+name = "duque_artes"
+version = "1.0.0"
+description = "Gestión financiera, cotizador e inventario offline para Duque Artes"
+requires-python = ">=3.10"
+dependencies = [
+    "flet>=0.24.0",
+]
+
+[tool.flet]
+org = "com.duqueartes"
+product = "Duque Artes"
